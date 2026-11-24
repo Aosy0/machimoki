@@ -1078,6 +1078,15 @@ function App() {
     setActiveTab(tab)
     if (tab === 'preview') setPreviewMounted(true)
   }, [])
+  // 導線ボタンからタブを切り替える。押した要素が隠れるため、切替先のタブへフォーカスを移す。
+  const handleOpenPreview = useCallback(() => {
+    handleTabChange('preview')
+    tabRefs.current.preview?.focus()
+  }, [handleTabChange])
+  const handleSelectOnMap = useCallback(() => {
+    handleTabChange('map')
+    tabRefs.current.map?.focus()
+  }, [handleTabChange])
   // タブは左右キーとHome/Endで循環移動し、移動と同時に切り替える（automatic activation）。
   const handleTabKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLButtonElement>, tab: Tab) => {
@@ -1385,6 +1394,7 @@ function App() {
             scale={scale}
             previewRef={selectionInfoPreviewRef}
             onClear={resetSelection}
+            onOpenPreview={handleOpenPreview}
           />
           {mapFailed && (
             <div
@@ -1558,7 +1568,24 @@ function App() {
                   background: 'var(--bg)',
                 }}
               >
-                範囲が選択されていません
+                <button
+                  type="button"
+                  data-testid="preview-empty-select"
+                  onClick={handleSelectOnMap}
+                  style={{
+                    height: 40,
+                    padding: '0 16px',
+                    border: 'none',
+                    borderRadius: 'var(--radius-control)',
+                    background: 'var(--accent)',
+                    color: 'var(--accent-ink)',
+                    fontSize: 14,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  地図で範囲を選択
+                </button>
               </div>
             )}
             {previewMounted && (
@@ -1807,29 +1834,58 @@ function App() {
               visible={isExporting && pipelineState.phase === 'idle'}
             />
             {isCompact && !settingsOpen && !engravingMode && (
-              <button
-                type="button"
-                ref={openSettingsButtonRef}
-                data-testid="open-settings"
-                onClick={() => setSettingsOpen(true)}
+              <div
                 style={{
                   position: 'absolute',
                   right: 16,
                   bottom: 'calc(56px + env(safe-area-inset-bottom))',
                   zIndex: 40,
-                  minWidth: 72,
-                  minHeight: 44,
-                  borderRadius: 'var(--radius-panel)',
-                  background: 'var(--surface-solid)',
-                  color: 'var(--text)',
-                  border: '1px solid var(--border)',
-                  fontSize: 13,
-                  fontWeight: 500,
-                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'stretch',
+                  gap: 8,
                 }}
               >
-                設定
-              </button>
+                <button
+                  type="button"
+                  ref={openSettingsButtonRef}
+                  data-testid="open-settings"
+                  onClick={() => setSettingsOpen(true)}
+                  style={{
+                    minWidth: 72,
+                    minHeight: 44,
+                    borderRadius: 'var(--radius-panel)',
+                    background: 'var(--surface-solid)',
+                    color: 'var(--text)',
+                    border: '1px solid var(--border)',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  設定
+                </button>
+                {selectionBounds && (
+                  <button
+                    type="button"
+                    data-testid="preview-export"
+                    onClick={handleExport}
+                    disabled={isExporting}
+                    style={{
+                      minHeight: 44,
+                      padding: '0 16px',
+                      borderRadius: 'var(--radius-panel)',
+                      background: isExporting ? 'var(--border)' : 'var(--accent)',
+                      color: isExporting ? 'var(--text-muted)' : 'var(--accent-ink)',
+                      border: 'none',
+                      fontSize: 13,
+                      fontWeight: 500,
+                      cursor: isExporting ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    エクスポート
+                  </button>
+                )}
+              </div>
             )}
             <HelpDetail
               mode="preview"
@@ -1859,6 +1915,7 @@ function App() {
               previewQuality={previewQuality.tier}
               previewQualityOverride={previewQuality.override}
               onPreviewQualityOverrideChange={previewQuality.setOverride}
+              exportDisabled={!selectionBounds}
             />
           )}
           {isCompact && settingsOpen && !engravingMode && (
@@ -1894,6 +1951,7 @@ function App() {
                 previewQuality={previewQuality.tier}
                 previewQualityOverride={previewQuality.override}
                 onPreviewQualityOverrideChange={previewQuality.setOverride}
+                exportDisabled={!selectionBounds}
               />
             </dialog>
           )}

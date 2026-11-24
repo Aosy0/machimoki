@@ -18,6 +18,8 @@ interface MapSelectionInfoOverlayProps {
   previewRef?: MutableRefObject<((b: SelectionBounds | null) => void) | null>
   /** 確定済み範囲の解除。 */
   onClear: () => void
+  /** 選択範囲を3Dプレビューで開く。 */
+  onOpenPreview: () => void
 }
 
 interface OverlayNodes {
@@ -28,8 +30,11 @@ interface OverlayNodes {
 
 const MONO_FONT = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace'
 
-/** 表示専用パネルを組み立てる（地図操作を塞がないよう pointer-events は none）。 */
-function buildPanel(onClear: () => void): { element: HTMLDivElement; nodes: OverlayNodes } {
+/** 選択範囲の情報と操作を組み立てる（地図操作を塞がないよう pointer-events は none）。 */
+function buildPanel(
+  onClear: () => void,
+  onOpenPreview: () => void,
+): { element: HTMLDivElement; nodes: OverlayNodes } {
   const element = document.createElement('div')
   element.dataset.testid = 'map-selection-info'
   element.style.pointerEvents = 'none'
@@ -80,7 +85,6 @@ function buildPanel(onClear: () => void): { element: HTMLDivElement; nodes: Over
   clearButton.setAttribute('aria-label', '選択範囲を解除')
   clearButton.style.pointerEvents = 'auto'
   clearButton.style.cursor = 'pointer'
-  clearButton.style.alignSelf = 'flex-end'
   clearButton.style.minHeight = '32px'
   clearButton.style.padding = '0 12px'
   clearButton.style.fontSize = '12px'
@@ -94,7 +98,33 @@ function buildPanel(onClear: () => void): { element: HTMLDivElement; nodes: Over
     e.stopPropagation()
     onClear()
   })
-  element.append(width.row, depth.row, divider, scaleRow.row, clearButton)
+  const previewButton = document.createElement('button')
+  previewButton.type = 'button'
+  previewButton.dataset.testid = 'map-selection-preview'
+  previewButton.textContent = '3Dプレビュー'
+  previewButton.style.pointerEvents = 'auto'
+  previewButton.style.cursor = 'pointer'
+  previewButton.style.minHeight = '32px'
+  previewButton.style.padding = '0 12px'
+  previewButton.style.fontSize = '12px'
+  previewButton.style.fontWeight = '500'
+  previewButton.style.color = 'var(--accent-ink)'
+  previewButton.style.background = 'var(--accent)'
+  previewButton.style.border = 'none'
+  previewButton.style.borderRadius = 'var(--radius-control)'
+  previewButton.addEventListener('click', (e) => {
+    // 地図側のクリック処理へ伝播させない。
+    e.stopPropagation()
+    onOpenPreview()
+  })
+  const actions = document.createElement('div')
+  actions.style.display = 'flex'
+  actions.style.alignSelf = 'flex-end'
+  actions.style.justifyContent = 'flex-end'
+  actions.style.gap = '8px'
+  actions.style.pointerEvents = 'auto'
+  actions.append(clearButton, previewButton)
+  element.append(width.row, depth.row, divider, scaleRow.row, actions)
   return {
     element,
     nodes: { widthValue: width.value, depthValue: depth.value, scaleValue: scaleRow.value },
@@ -102,7 +132,7 @@ function buildPanel(onClear: () => void): { element: HTMLDivElement; nodes: Over
 }
 
 /**
- * 選択矩形の寸法（実距離・モデル長さ・縮尺）を矩形の近くに出す表示専用オーバーレイ。
+ * 選択矩形の寸法（実距離・モデル長さ・縮尺）と次の操作を矩形の近くに出すオーバーレイ。
  * 基本位置は矩形の北辺の外側（パネル下端が北辺より 12px 上、西端は西辺に合わせる）。
  * 上にスペースが無いときは地図コンテナ内にクランプして「矩形が見えている限り必ず読める」
  * ように追従する。Marker に React 管理外の DOM を渡すため pan/zoom/resize に自動追従する。
@@ -113,6 +143,7 @@ export default function MapSelectionInfoOverlay({
   scale,
   previewRef,
   onClear,
+  onOpenPreview,
 }: MapSelectionInfoOverlayProps) {
   const markerRef = useRef<MapLibreMarker | null>(null)
   const attachedMapRef = useRef<MapLibreMap | null>(null)
@@ -121,6 +152,15 @@ export default function MapSelectionInfoOverlay({
   // move/resize 時に再配置するための「最後に適用した bounds」。
   const lastAppliedBoundsRef = useRef<SelectionBounds | null>(null)
   const isCompact = useIsCompactLayout()
+
+  // Marker は map 差し替え時しか再構築されないため、最新のコールバックを ref 経由で読む。
+  const onOpenPreviewRef = useRef(onOpenPreview)
+  useEffect(() => {
+    onOpenPreviewRef.current = onOpenPreview
+  }, [onOpenPreview])
+  const handleOpenPreview = useCallback(() => {
+    onOpenPreviewRef.current()
+  }, [])
 
   /**
    * 基本位置は矩形の北辺の外側 12px（パネル下端基準）。上にスペースが無ければ
@@ -170,7 +210,7 @@ export default function MapSelectionInfoOverlay({
       // map が差し替わったら作り直し、それ以外は使い回してテキストだけ更新する。
       if (!markerRef.current || attachedMapRef.current !== map) {
         markerRef.current?.remove()
-        const { element, nodes } = buildPanel(onClear)
+        const { element, nodes } = buildPanel(onClear, handleOpenPreview)
         nodesRef.current = nodes
         elementRef.current = element
         try {
@@ -178,7 +218,7 @@ export default function MapSelectionInfoOverlay({
             .setLngLat([target.west, target.north])
             .addTo(map)
           // 地図タブ内の他UI（検索ボックス z=2、座標パネル z=100 等）より前面に出す。
-          // パネル自体は pointer-events: none（解除ボタンだけ auto）なので背後の操作を阻害しない。
+          // パネル自体は pointer-events: none（操作ボタンだけ auto）なので背後の操作を阻害しない。
           markerRef.current.getElement().style.zIndex = '150'
           attachedMapRef.current = map
         } catch {
@@ -202,7 +242,7 @@ export default function MapSelectionInfoOverlay({
       lastAppliedBoundsRef.current = target
       updatePosition(target)
     },
-    [map, updatePosition, onClear],
+    [map, updatePosition, onClear, handleOpenPreview],
   )
 
   // 確定値（props 駆動・従来どおり）。
