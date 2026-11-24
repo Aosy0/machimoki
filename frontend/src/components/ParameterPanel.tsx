@@ -43,6 +43,8 @@ interface ParameterPanelProps {
   parameters: Parameters
   onChange: (params: Parameters) => void
   onExport: () => void
+  /** 選択範囲が無いときはエクスポートできない。 */
+  exportDisabled?: boolean
   /** 刻印モード（専用UI）を開始する。 */
   onEnterEngravingMode: () => void
   /** 適用済みの刻印を削除する。 */
@@ -236,6 +238,7 @@ function ParameterPanel({
   parameters,
   onChange,
   onExport,
+  exportDisabled = false,
   onEnterEngravingMode,
   onDeleteEngraving,
   availableLods = ['lod1', 'lod2'],
@@ -845,19 +848,21 @@ function ParameterPanel({
         }}
       >
         <button
+          type="button"
           data-testid="export-button"
+          disabled={exportDisabled}
           onClick={onExport}
           style={{
             width: '100%',
             height: 40,
             padding: 0,
-            background: 'var(--accent)',
-            color: 'var(--accent-ink)',
+            background: exportDisabled ? 'var(--border)' : 'var(--accent)',
+            color: exportDisabled ? 'var(--text-muted)' : 'var(--accent-ink)',
             border: 'none',
             borderRadius: 'var(--radius-control)',
             fontSize: 14,
             fontWeight: 500,
-            cursor: 'pointer',
+            cursor: exportDisabled ? 'not-allowed' : 'pointer',
           }}
         >
           エクスポート
