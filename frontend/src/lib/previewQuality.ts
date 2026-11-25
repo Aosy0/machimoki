@@ -1,6 +1,9 @@
 export type PreviewQualityTier = 'high' | 'medium' | 'low'
 export type PreviewQualityOverride = 'auto' | PreviewQualityTier
 
+/** 影の濃さ。Cesium の shadowMap.darkness は 0 に近いほど影が濃い。 */
+export type ShadowLevel = 'off' | 'light' | 'normal' | 'strong'
+
 export interface PreviewQualityProfile {
   tier: PreviewQualityTier
   label: string
@@ -48,6 +51,24 @@ export const PREVIEW_QUALITY_PROFILES: Record<PreviewQualityTier, PreviewQuality
 
 export function previewQualityProfile(tier: PreviewQualityTier): PreviewQualityProfile {
   return PREVIEW_QUALITY_PROFILES[tier]
+}
+
+/** 影の濃さごとの shadowMap.darkness。値が小さいほど影が濃い。 */
+const SHADOW_LEVEL_DARKNESS: Record<Exclude<ShadowLevel, 'off'>, number> = {
+  light: 0.7,
+  normal: 0.55,
+  strong: 0.35,
+}
+
+/** 品質とユーザー選択から、実際に適用する影の設定を返す。 */
+export function shadowMapSettings(
+  profile: PreviewQualityProfile,
+  level: ShadowLevel,
+): { enabled: boolean; darkness: number } {
+  return {
+    enabled: profile.shadows && level !== 'off',
+    darkness: level === 'off' ? SHADOW_LEVEL_DARKNESS.normal : SHADOW_LEVEL_DARKNESS[level],
+  }
 }
 
 /**

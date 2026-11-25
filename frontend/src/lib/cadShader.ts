@@ -1,5 +1,5 @@
 /**
- * CAD調の明るさ計算。最終形状・建物で共通利用する（地形は下の地形用を使う）。
+ * 断面表示のCAD調の明るさ計算。建物・地形・完成形状は下の FACET 式を使う。
  *
  * 面ごとに一定の頂点法線を持つジオメトリでは、その法線をそのまま使う。位置の
  * スクリーン空間微分から法線を作ると、微分が2x2クアッド単位の値しか取れない
@@ -29,7 +29,7 @@ float cadLightFactor(vec3 positionEC, vec3 normalEC)
 `
 
 /**
- * 地形（高さ場メッシュ）と完成形状（印刷プレビュー）で共通の明るさ計算。
+ * 地形（高さ場メッシュ）・建物・完成形状（印刷プレビュー）で共通の明るさ計算。
  *
  * 地形の頂点法線は面の中で補間されるため、そのまま使うと三角形の稜線が消えて
  * 全体がぼやける。CAD調にポリゴンの向きが読めるよう、位置のスクリーン空間微分から
@@ -37,12 +37,12 @@ float cadLightFactor(vec3 positionEC, vec3 normalEC)
  * なので微分の値はカメラ距離のオーダーに収まり、ECEFの絶対座標のように
  * float精度で潰れて筋状ノイズになることはない。
  *
- * 建物用の式 (0.61 + 0.95 * light) は dot >= 0.41 で1に飽和する。起伏の大きい
- * 地形では日照面のほぼ全面が純白に飛んで起伏が読めなくなるため、太陽高度45°の
- * 平坦面（light = 0.707）が飽和しないレンジにする。
+ * 従来の建物用の式 (0.61 + 0.95 * light) は dot >= 0.41 で1に飽和し、日照面が
+ * 純白に飛んでいた。全オブジェクトをこの式に揃え、太陽高度45°の平坦面
+ * （light = 0.707）が 0.8828 になり、白に張り付かず日陰面との差も残るレンジにする。
  */
-export const FACET_LIGHT_BASE = 0.34
-export const FACET_LIGHT_GAIN = 0.66
+export const FACET_LIGHT_BASE = 0.6
+export const FACET_LIGHT_GAIN = 0.4
 
 export const CAD_FACET_LIGHTING_GLSL = `
 float cadFacetLightFactor(vec3 positionEC)

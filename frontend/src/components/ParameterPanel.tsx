@@ -15,6 +15,7 @@ import {
   PREVIEW_QUALITY_PROFILES,
   type PreviewQualityOverride,
   type PreviewQualityTier,
+  type ShadowLevel,
 } from '../lib/previewQuality'
 
 export interface Parameters {
@@ -63,9 +64,9 @@ interface ParameterPanelProps {
   onRoadsVisibleChange: (visible: boolean) => void
   /** 選択範囲の自治体が道路モデルを整備しているか。 */
   roadsAvailable: boolean
-  /** 影の表示ON/OFF。 */
-  shadowsVisible: boolean
-  onShadowsVisibleChange: (visible: boolean) => void
+  /** 影の濃さ。 */
+  shadowLevel: ShadowLevel
+  onShadowLevelChange: (level: ShadowLevel) => void
   /** スマホではサイドパネルではなくボトムシートとして表示する。 */
   mobile?: boolean
   onClose?: () => void
@@ -251,8 +252,8 @@ function ParameterPanel({
   roadsVisible,
   onRoadsVisibleChange,
   roadsAvailable,
-  shadowsVisible,
-  onShadowsVisibleChange,
+  shadowLevel,
+  onShadowLevelChange,
   mobile = false,
   onClose,
   previewQuality,
@@ -291,9 +292,8 @@ function ParameterPanel({
   }
   const LOD_ORDER: Lod[] = ['lod1', 'lod2', 'lod3', 'lod4']
 
-  // 軽量画質では影そのものを描画しないため、トグルは無効（OFF表示）にする。
+  // 軽量画質では影そのものを描画しないため、選択は無効（なし表示）にする。
   const shadowsAvailable = PREVIEW_QUALITY_PROFILES[previewQuality].shadows
-  const shadowsOn = shadowsAvailable && shadowsVisible
 
   const missingLods = LOD_ORDER.filter((lod) => !availableLods.includes(lod))
   const missingLodText = missingLods.map((lod) => lodLabels[lod]).join('・')
@@ -564,22 +564,31 @@ function ParameterPanel({
             )}
           </div>
 
-          <div style={hintRowStyle}>
-            <div style={hintRowMainStyle}>
-              <Switch
-                checked={shadowsOn}
-                onChange={onShadowsVisibleChange}
-                label="影"
-                disabled={!shadowsAvailable}
-                testId="shadows-toggle"
-                describedBy={shadowsAvailable ? undefined : idOf('shadows-reason')}
-              />
+          <div>
+            <div style={fieldHeaderStyle}>
+              <label htmlFor={idOf('shadow-level')} style={fieldLabelStyle}>
+                影
+              </label>
+              {!shadowsAvailable && (
+                <Hint id={idOf('shadows-reason')} label="影を有効にする方法">
+                  プレビュー画質を「軽量」以外にすると使えます。軽量画質では影を描画しません
+                </Hint>
+              )}
             </div>
-            {!shadowsAvailable && (
-              <Hint id={idOf('shadows-reason')} label="影を有効にする方法">
-                プレビュー画質を「軽量」以外にすると使えます。軽量画質では影を描画しません
-              </Hint>
-            )}
+            <select
+              id={idOf('shadow-level')}
+              data-testid="shadow-level-select"
+              value={shadowsAvailable ? shadowLevel : 'off'}
+              onChange={(e) => onShadowLevelChange(e.target.value as ShadowLevel)}
+              disabled={!shadowsAvailable}
+              aria-describedby={shadowsAvailable ? undefined : idOf('shadows-reason')}
+              style={selectStyle}
+            >
+              <option value="off">なし</option>
+              <option value="light">弱</option>
+              <option value="normal">標準</option>
+              <option value="strong">強</option>
+            </select>
           </div>
 
           <div style={hintRowStyle}>

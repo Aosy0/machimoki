@@ -4,6 +4,7 @@ import {
   detectPreviewQualityTier,
   PREVIEW_QUALITY_PROFILES,
   previewQualityProfile,
+  shadowMapSettings,
 } from './previewQuality'
 
 describe('previewQuality', () => {
@@ -47,6 +48,18 @@ describe('previewQuality', () => {
     })
     vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 })
     assert.equal(detectPreviewQualityTier(), 'medium')
+  })
+
+  it('影の濃さを選ぶと shadowMap の有効状態と濃さに反映される', () => {
+    const high = PREVIEW_QUALITY_PROFILES.high
+    assert.deepEqual(shadowMapSettings(high, 'off'), { enabled: false, darkness: 0.55 })
+    assert.deepEqual(shadowMapSettings(high, 'light'), { enabled: true, darkness: 0.7 })
+    assert.deepEqual(shadowMapSettings(high, 'normal'), { enabled: true, darkness: 0.55 })
+    assert.deepEqual(shadowMapSettings(high, 'strong'), { enabled: true, darkness: 0.35 })
+    assert.deepEqual(shadowMapSettings(PREVIEW_QUALITY_PROFILES.low, 'strong'), {
+      enabled: false,
+      darkness: 0.35,
+    })
   })
 
   it('低メモリ・低コア数はタッチ端末で軽量', () => {

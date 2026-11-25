@@ -41,6 +41,7 @@ import {
 } from './hooks/useMapLibreRectangleSelection'
 import { useHasCoarsePointer, useIsCompactLayout } from './hooks/useMediaQuery'
 import { usePreviewQuality } from './hooks/usePreviewQuality'
+import type { ShadowLevel } from './lib/previewQuality'
 import type { SelectionBounds } from './lib/selectionBounds'
 import { useDeveloperMode } from './hooks/useDeveloperMode'
 import type { PipelineState } from './types/pipeline'
@@ -315,8 +316,8 @@ function App() {
   const [terrainResolutionBoost, setTerrainResolutionBoost] = useState(false)
   // 3Dプレビューの建物表示ON/OFF（サイドパネルのトグル）。
   const [buildingsVisible, setBuildingsVisible] = useState(true)
-  // 3Dプレビューの影表示ON/OFF（サイドパネルのトグル）。
-  const [shadowsVisible, setShadowsVisible] = useState(true)
+  // 3Dプレビューの影の濃さ（サイドパネルの選択）。
+  const [shadowLevel, setShadowLevel] = useState<ShadowLevel>('normal')
   // 3Dプレビューの橋梁・道路の重ね表示ON/OFF（サイドパネルのトグル）。
   const [bridgesVisible, setBridgesVisible] = useState(false)
   const [roadsVisible, setRoadsVisible] = useState(false)
@@ -1619,7 +1620,7 @@ function App() {
                 bridgesVisible={bridgesVisible}
                 roadsVisible={roadsVisible}
                 onSceneLoadChange={setSceneLoad}
-                shadowsVisible={shadowsVisible}
+                shadowLevel={shadowLevel}
                 onBusyChange={setPreviewBusy}
                 engraving={parameters.engraving.enabled ? parameters.engraving : null}
                 engravingDraft={engravingDraft}
@@ -1910,8 +1911,8 @@ function App() {
               roadsVisible={roadsVisible}
               onRoadsVisibleChange={setRoadsVisible}
               roadsAvailable={layerAvailability.tran}
-              shadowsVisible={shadowsVisible}
-              onShadowsVisibleChange={setShadowsVisible}
+              shadowLevel={shadowLevel}
+              onShadowLevelChange={setShadowLevel}
               previewQuality={previewQuality.tier}
               previewQualityOverride={previewQuality.override}
               onPreviewQualityOverrideChange={previewQuality.setOverride}
@@ -1946,8 +1947,8 @@ function App() {
                 roadsVisible={roadsVisible}
                 onRoadsVisibleChange={setRoadsVisible}
                 roadsAvailable={layerAvailability.tran}
-                shadowsVisible={shadowsVisible}
-                onShadowsVisibleChange={setShadowsVisible}
+                shadowLevel={shadowLevel}
+                onShadowLevelChange={setShadowLevel}
                 previewQuality={previewQuality.tier}
                 previewQualityOverride={previewQuality.override}
                 onPreviewQualityOverrideChange={previewQuality.setOverride}

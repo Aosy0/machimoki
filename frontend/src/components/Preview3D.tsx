@@ -46,11 +46,15 @@ import '../lib/manifoldRuntime'
 CreditDisplay.cesiumCredit = new Credit('© Cesium', true)
 
 import type { SelectionBounds } from '../hooks/useRectangleSelection'
-import type { PreviewQualityProfile } from '../lib/previewQuality'
+import {
+  shadowMapSettings,
+  type PreviewQualityProfile,
+  type ShadowLevel,
+} from '../lib/previewQuality'
 import { sunLightDirection } from '../lib/previewLighting'
 import { placeHoverCard, type Box } from '../lib/hoverCardPlacement'
 import { LAYER_COLORS } from '../lib/layerColors'
-import { CAD_LIGHTING_GLSL } from '../lib/cadShader'
+import { CAD_FACET_LIGHTING_GLSL } from '../lib/cadShader'
 import type { PipelineState } from '../types/pipeline'
 import {
   resolveMuniCodes,
@@ -240,13 +244,10 @@ function createBuildingCustomShader(color: Color): CustomShader {
       },
     },
     fragmentShaderText: `
-      ${CAD_LIGHTING_GLSL}
+      ${CAD_FACET_LIGHTING_GLSL}
 
       void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-        float lightFactor = cadLightFactor(
-          fsInput.attributes.positionEC,
-          fsInput.attributes.normalEC
-        );
+        float lightFactor = cadFacetLightFactor(fsInput.attributes.positionEC);
         // UNLITでは material.diffuse(linear) が最後に linear→sRGB される。
         // 地形のCADシェーダーと同じ表示色になるよう、sRGB側で明るさを掛けてから
         // linearへ戻す（地形は sRGB のまま v_color * lightFactor を出力している）。
@@ -743,8 +744,8 @@ interface Preview3DProps {
   roadsVisible?: boolean
   /** 橋・道路・地図画像の読み込み状態が変わったときAppへ通知する。 */
   onSceneLoadChange?: (state: SceneLoadState) => void
-  /** 影の表示ON/OFF（サイドパネルのトグル）。 */
-  shadowsVisible?: boolean
+  /** 影の濃さ（サイドパネルの選択）。 */
+  shadowLevel?: ShadowLevel
   /**
    * 分割（土台と建物を左右に並べて表示）。App から
    * `openBottom && splitAtGround` の AND 結果が渡される。
@@ -846,7 +847,7 @@ export default function Preview3D({
   bridgesVisible = false,
   roadsVisible = false,
   onSceneLoadChange,
-  shadowsVisible = true,
+  shadowLevel = 'normal',
   onBusyChange,
   splitAtGround = false,
   engraving = null,
@@ -1806,16 +1807,16 @@ export default function Preview3D({
     // softShadows(PCF) はフラット面にモアレ模様が出る既知の不具合があるため無効にする
     // (https://community.cesium.com/t/moire-pattern-when-turning-on-soft-shadows/16011)。
     const shadowMap = viewer.scene.shadowMap
-    shadowMap.enabled = quality.shadows
+    const initialShadow = shadowMapSettings(quality, shadowLevel)
+    shadowMap.enabled = initialShadow.enabled
     shadowMap.size = 4096
     shadowMap.softShadows = false
     shadowMap.normalOffset = true
     shadowMap.fadingEnabled = true
-    // 影の暗さを 0.55 にする。0.7(PLATEAU View相当)では地形も建物も白い本アプリで
-    // 落影がほぼ見えず、0.35 では日陰面が暗く沈みモデル全体が灰色に見えていた。
-    // 白い地形の上でも建物の落影が読める中間値として 0.55 を採用する。
-    shadowMap.darkness = 0.55
+    // shadowMap.darkness は「影の濃さ」で変える（0.7=薄い、0.35=濃い）。
+    shadowMap.darkness = initialShadow.darkness
     shadowMap.maximumDistance = quality.shadowMaximumDistance
+    viewer.shadows = initialShadow.enabled
 
     // 影のエッジを柔らかくする softShadows(PCF) はフラット面にモアレを生むため使えない。
     // 代わりに FXAA(1パスのポストプロセス)を有効化し、輪郭や影エッジのジャギーを
@@ -4802,21 +4803,22 @@ export default function Preview3D({
     viewerRef.current?.scene.requestRender()
   }, [buildingColor])
 
-  // 自動/手動の品質ティア変更と影トグルを、生成済みViewerへ反映する。
+  // 自動/手動の品質ティア変更と影の濃さを、生成済みViewerへ反映する。
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer) return
-    // 軽量画質では影の仕組み自体を無効にする（ボタンも押せない）。
-    const shadowsEnabled = quality.shadows && shadowsVisible
+    // 軽量画質では影の仕組み自体を無効にする（選択も押せない）。
+    const shadow = shadowMapSettings(quality, shadowLevel)
     viewer.resolutionScale = quality.resolutionScale
     viewer.scene.msaaSamples = quality.msaaSamples
-    viewer.shadows = shadowsEnabled
+    viewer.shadows = shadow.enabled
     const shadowMap = viewer.scene.shadowMap
-    shadowMap.enabled = shadowsEnabled
+    shadowMap.enabled = shadow.enabled
     shadowMap.size = quality.shadowMapSize
     shadowMap.maximumDistance = quality.shadowMaximumDistance
+    shadowMap.darkness = shadow.darkness
     viewer.scene.requestRender()
-  }, [quality, shadowsVisible])
+  }, [quality, shadowLevel])
 
   // 刻印オーバーレイの内容（面・レイアウト）が変わったら即描画して射影を更新する。
   useEffect(() => {
