@@ -148,6 +148,13 @@ import {
 } from '../lib/finalShapeCache'
 import { buildFinalShapeInWorker, terminateFinalShapeWorker } from '../lib/finalShape'
 import {
+  clearSectionSource,
+  cutSection,
+  setSectionSource,
+  terminateSectionWorker,
+} from '../lib/sectionWorker'
+import type { SectionCutPart, SectionSourcePart } from '../lib/sectionWorker'
+import {
   buildingMeshesKey,
   loadBuildingMeshes,
   loadTerrainSample,
@@ -911,15 +918,16 @@ export default function Preview3D({
   // 断面表示用プリミティブ（body とハッチ付き切断面）。完成メッシュ自体は上書きしない。
   const finalShapeSectionPrimitiveRef = useRef<Primitive[]>([])
   const finalShapeSectionRequestIdRef = useRef(0)
-  const finalShapeSectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 表示中の断面元（完成メッシュ／分割パーツ）の版。再切断の要否判定に使う。
+  const finalShapeSectionSourceIdRef = useRef(0)
   // 断面派生が進行中か（セーフティ effect の二重実行防止）。
   const finalShapeSectionPendingRef = useRef(false)
-  // 断面の元メッシュ（同じ t/keep の再配色では sectionMesh を再計算しない）。
+  // 直近の切断結果（同じ t/keep の再配色では再切断しない）。
   const finalShapeSectionSourceRef = useRef<{
-    shapeId: number
+    sourceId: number
     t: number
     keep: 'min' | 'max'
-    sectioned: import('@machimoki/core').RawMesh | null
+    parts: SectionCutPart[]
   } | null>(null)
   // 最終形状生成時と同じ変換・色（断面プリミティブ化に使い回す）。
   const finalShapeRenderRef = useRef<{
@@ -3891,15 +3899,12 @@ export default function Preview3D({
 
   // 断面状態のリセット（最終形状の再生成・解除時に OFF・位置0.5・keep 'min' に戻す）。
   const resetFinalShapeSection = (): void => {
-    if (finalShapeSectionTimerRef.current !== null) {
-      clearTimeout(finalShapeSectionTimerRef.current)
-      finalShapeSectionTimerRef.current = null
-    }
     finalShapeSectionPendingRef.current = false
     // 進行中の断面生成を無効化する。
     finalShapeSectionRequestIdRef.current += 1
-    // 元メッシュのキャッシュも破棄する（形状が変わるため）。
+    // 元メッシュのキャッシュと Worker 側の Manifold も破棄する（形状が変わるため）。
     finalShapeSectionSourceRef.current = null
+    clearSectionSource()
     disposeFinalShapeSection()
     setSectionOn(false)
     setSectionT(0.5)
@@ -3907,6 +3912,8 @@ export default function Preview3D({
   }
 
   // 完成メッシュからの断面派生。元メッシュは上書きしない。
+  // 分割表示中は表示中の2パーツを、それぞれの相対位置で切る。
+  // 切断は常駐 Worker に任せ、メインスレッドを止めずに最新位置へ追従させる。
   const updateFinalShapeSection = async (
     t: number,
     keep: 'min' | 'max',
@@ -3917,97 +3924,75 @@ export default function Preview3D({
     const render = finalShapeRenderRef.current
     if (!viewer || !mesh || !render) return
     if (!finalShapeActiveRef.current) return
-    const shapeId = finalShapeRequestIdRef.current
-    // 完成メッシュの bbox から切断面 offset を求める（axis: 'x'）。
-    let minX = Infinity
-    let maxX = -Infinity
-    const pos = mesh.positions
-    for (let i = 0; i < pos.length; i += 3) {
-      const x = pos[i]
-      if (x < minX) minX = x
-      if (x > maxX) maxX = x
-    }
-    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) return
-    const offset = minX + t * (maxX - minX)
-    // 同じ断面位置・側・形状なら、前回の sectionMesh 結果を再利用する。
+    // 表示中の断面元の版（形状が差し替わるたびに進む）。
+    const sourceId = finalShapeSectionSourceIdRef.current
+    const split = finalShapeSplitRef.current
+    // 分割表示のときは実際に表示しているパーツを切る。オフセットは Worker 側で
+    // 焼き込み、切断面を表示位置に重ねる（ギャップで切れない領域を作らない）。
+    const sourceParts: SectionSourcePart[] = split
+      ? [
+          {
+            id: 'frame',
+            mesh: split.frame,
+            offsetX: split.offsetFrame,
+            offsetY: split.offsetFrameY,
+          },
+          {
+            id: 'buildings',
+            mesh: split.buildings,
+            offsetX: split.offsetBuildings,
+            offsetY: split.offsetBuildingsY,
+          },
+        ]
+      : [{ id: 'whole', mesh, offsetX: 0, offsetY: 0 }]
+    // 同じ断面位置・側・形状なら、前回の切断結果を再利用する。
     // （色替え時は再切断せずプリミティブの色だけ更新する）
-    let sectioned: import('@machimoki/core').RawMesh | null
-    const cachedSection = finalShapeSectionSourceRef.current
-    if (
-      cachedSection &&
-      cachedSection.shapeId === shapeId &&
-      cachedSection.t === t &&
-      cachedSection.keep === keep
-    ) {
-      sectioned = cachedSection.sectioned
+    let parts: SectionCutPart[]
+    const cached = finalShapeSectionSourceRef.current
+    if (cached && cached.sourceId === sourceId && cached.t === t && cached.keep === keep) {
+      parts = cached.parts
     } else {
-      const { sectionMesh } = await import('@machimoki/core')
-      if (
-        requestId !== finalShapeSectionRequestIdRef.current ||
-        shapeId !== finalShapeRequestIdRef.current
-      )
+      setSectionSource(sourceId, sourceParts)
+      const result = await cutSection(sourceId, t, keep)
+      if (requestId !== finalShapeSectionRequestIdRef.current) return
+      if (sourceId !== finalShapeSectionSourceIdRef.current) return
+      if (result.status === 'stale') return
+      if (result.status === 'error') {
+        console.warn('[section] 断面の生成に失敗しました', result.error)
+        disposeFinalShapeSection()
+        setFinalShapePrimitivesShow(true)
+        viewer.scene.requestRender()
         return
-      sectioned = await sectionMesh(mesh, 'x', keep, offset)
-      if (
-        requestId !== finalShapeSectionRequestIdRef.current ||
-        shapeId !== finalShapeRequestIdRef.current
-      )
-        return
-      finalShapeSectionSourceRef.current = { shapeId, t, keep, sectioned }
+      }
+      parts = result.parts
+      finalShapeSectionSourceRef.current = { sourceId, t, keep, parts }
     }
     const { buildEngineMeshPrimitive } = await import('../lib/engineMeshPrimitive')
-    if (
-      requestId !== finalShapeSectionRequestIdRef.current ||
-      shapeId !== finalShapeRequestIdRef.current
-    )
-      return
-    if (!sectioned) {
+    const { buildSectionHatchPrimitive } = await import('../lib/sectionHatch')
+    if (requestId !== finalShapeSectionRequestIdRef.current) return
+    if (sourceId !== finalShapeSectionSourceIdRef.current) return
+    const sectionPrimitives: Primitive[] = []
+    for (const part of parts) {
+      if (part.body) {
+        const bodyPrimitive = buildEngineMeshPrimitive(part.body, render)
+        if (bodyPrimitive) sectionPrimitives.push(bodyPrimitive)
+      }
+      if (part.cut) {
+        const cutPrimitive = buildSectionHatchPrimitive(part.cut, {
+          centerMatrix: render.centerMatrix,
+          positionScale: render.positionScale,
+          modelColor: render.color,
+          flatShading: sectionFlatShadingRef.current,
+          axis: 'x',
+        })
+        if (cutPrimitive) sectionPrimitives.push(cutPrimitive)
+      }
+    }
+    if (sectionPrimitives.length === 0) {
       // 対象側が空なら断面を出さず、元の最終形状に戻す（空のビューを避ける）。
       disposeFinalShapeSection()
       setFinalShapePrimitivesShow(true)
       viewer.scene.requestRender()
-      return
-    }
-    const { splitSectionMesh, buildSectionHatchPrimitive } = await import('../lib/sectionHatch')
-    if (
-      requestId !== finalShapeSectionRequestIdRef.current ||
-      shapeId !== finalShapeRequestIdRef.current
-    )
-      return
-    // 切断面（キャップ）とそれ以外に分け、切断面だけハッチングで描く。
-    const { cut, body } = splitSectionMesh(sectioned, 'x', offset)
-    const sectionPrimitives: Primitive[] = []
-    const bodyPrimitive = body.indices.length > 0 ? buildEngineMeshPrimitive(body, render) : null
-    if (bodyPrimitive) sectionPrimitives.push(bodyPrimitive)
-    // cut が空なら従来どおり body のみの1プリミティブで描く。
-    const cutPrimitive =
-      cut.indices.length > 0
-        ? buildSectionHatchPrimitive(cut, {
-            centerMatrix: render.centerMatrix,
-            positionScale: render.positionScale,
-            modelColor: render.color,
-            flatShading: sectionFlatShadingRef.current,
-            axis: 'x',
-          })
-        : null
-    if (cutPrimitive) sectionPrimitives.push(cutPrimitive)
-    if (sectionPrimitives.length === 0) {
-      disposeFinalShapeSection()
-      setFinalShapePrimitivesShow(true)
-      viewer.scene.requestRender()
-      return
-    }
-    if (
-      requestId !== finalShapeSectionRequestIdRef.current ||
-      shapeId !== finalShapeRequestIdRef.current
-    ) {
-      for (const p of sectionPrimitives) {
-        try {
-          p.destroy()
-        } catch {
-          void 0
-        }
-      }
       return
     }
     disposeFinalShapeSection()
@@ -4019,28 +4004,11 @@ export default function Preview3D({
     viewer.scene.requestRender()
   }
 
-  // 断面操作は150msほどデバウンスする（切断は重いため）。
-  const scheduleSectionUpdate = (t: number, keep: 'min' | 'max'): void => {
-    if (finalShapeSectionTimerRef.current !== null) {
-      clearTimeout(finalShapeSectionTimerRef.current)
-    }
-    finalShapeSectionTimerRef.current = setTimeout(() => {
-      finalShapeSectionTimerRef.current = null
-      const requestId = finalShapeSectionRequestIdRef.current + 1
-      finalShapeSectionRequestIdRef.current = requestId
-      void updateFinalShapeSection(t, keep, requestId)
-    }, 150)
-  }
-
   // 生成完了後、現在の断面位置・側で断面を表示する（断面ON時のみ）。
   const showFinalShapeSection = (): void => {
     const viewer = viewerRef.current
     if (!viewer || !sectionOnRef.current) return
     if (!finalShapeActiveRef.current || !finalShapeMeshRef.current) return
-    if (finalShapeSectionTimerRef.current !== null) {
-      clearTimeout(finalShapeSectionTimerRef.current)
-      finalShapeSectionTimerRef.current = null
-    }
     // 新しい断面ができるまでは完成メッシュを隠しておく。
     setFinalShapePrimitivesShow(false)
     viewer.scene.requestRender()
@@ -4107,17 +4075,22 @@ export default function Preview3D({
     // 最終形状が無い/古い場合は、断面ON限定の自動生成ウォッチャーが生成する。
   }
 
+  // 断面の再切断は Worker が最新位置だけを処理するため、デバウンスせず即時要求する。
   const onSectionPositionChange = (t: number): void => {
     setSectionT(t)
     if (!sectionOn) return
-    scheduleSectionUpdate(t, sectionKeep)
+    const requestId = finalShapeSectionRequestIdRef.current + 1
+    finalShapeSectionRequestIdRef.current = requestId
+    void updateFinalShapeSection(t, sectionKeep, requestId)
   }
 
   const onSectionFlip = (): void => {
     const next = sectionKeep === 'min' ? 'max' : 'min'
     setSectionKeep(next)
     if (!sectionOn) return
-    scheduleSectionUpdate(sectionT, next)
+    const requestId = finalShapeSectionRequestIdRef.current + 1
+    finalShapeSectionRequestIdRef.current = requestId
+    void updateFinalShapeSection(sectionT, next, requestId)
   }
 
   // 断面の陰影切替。押したら断面を再生成する。設定はリセットしない。
@@ -4126,7 +4099,9 @@ export default function Preview3D({
     sectionFlatShadingRef.current = next
     setSectionFlatShading(next)
     if (!sectionOn) return
-    scheduleSectionUpdate(sectionT, sectionKeep)
+    const requestId = finalShapeSectionRequestIdRef.current + 1
+    finalShapeSectionRequestIdRef.current = requestId
+    void updateFinalShapeSection(sectionT, sectionKeep, requestId)
   }
 
   const deactivateFinalShape = (): void => {
@@ -4281,6 +4256,8 @@ export default function Preview3D({
     }
     // 断面はこの完成メッシュから毎回派生する（上書きしない）。
     finalShapeMeshRef.current = mesh
+    // 断面の元（合体メッシュ／分割パーツ）が差し替わったことを示す。
+    finalShapeSectionSourceIdRef.current += 1
     finalShapeRenderRef.current = {
       centerMatrix,
       positionScale: 1 / scale,
@@ -4381,10 +4358,6 @@ export default function Preview3D({
     if (colorChanged && sectionOn) {
       // 色替えはデバウンスせず即時反映する。再派生が終わるまではベースを隠し、
       // 古い断面との二重表示を避ける。
-      if (finalShapeSectionTimerRef.current !== null) {
-        clearTimeout(finalShapeSectionTimerRef.current)
-        finalShapeSectionTimerRef.current = null
-      }
       setFinalShapePrimitivesShow(false)
       const sectionRequestId = finalShapeSectionRequestIdRef.current + 1
       finalShapeSectionRequestIdRef.current = sectionRequestId
@@ -4777,10 +4750,6 @@ export default function Preview3D({
         clearTimeout(finalShapeAutoTimerRef.current)
         finalShapeAutoTimerRef.current = null
       }
-      if (finalShapeSectionTimerRef.current !== null) {
-        clearTimeout(finalShapeSectionTimerRef.current)
-        finalShapeSectionTimerRef.current = null
-      }
       disposeFinalShapeSection()
       disposeFinalShapePrimitive()
       finalShapeActiveRef.current = false
@@ -4790,6 +4759,7 @@ export default function Preview3D({
       // （アンマウント後に catch 側の state 更新が走らないようにする）。
       finalShapeRequestIdRef.current += 1
       terminateFinalShapeWorker()
+      terminateSectionWorker()
     }
   }, [])
 
@@ -5478,12 +5448,12 @@ export default function Preview3D({
             aria-pressed={sectionOn}
             style={{
               ...VIEW_CONTROL_STYLE,
-              minWidth: 52,
+              minWidth: 72,
               background: sectionOn ? 'var(--border-strong)' : 'transparent',
               color: sectionOn ? 'var(--text)' : 'var(--text-dim)',
             }}
           >
-            断面
+            断面表示
           </button>
           {sectionOn && (
             <>
