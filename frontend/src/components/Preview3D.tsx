@@ -155,6 +155,7 @@ import {
 } from '../lib/sectionWorker'
 import type { SectionSourcePart } from '../lib/sectionWorker'
 import { buildEngineMeshPrimitive, setSectionClip } from '../lib/engineMeshPrimitive'
+import { type BottomDeformPart, bottomDeformTargets, setBottomDeform } from '../lib/bottomDeform'
 import {
   buildingMeshesKey,
   loadBuildingMeshes,
@@ -925,6 +926,13 @@ export default function Preview3D({
     minX: number
     maxX: number
   }> | null>(null)
+  // 地形厚みのライブ変形（底面だけを ΔT 動かす）に使うパーツ情報。
+  const finalShapeDeformPartsRef = useRef<BottomDeformPart[] | null>(null)
+  // 変形対象の本体と切断面。partIndex は finalShapeDeformPartsRef の添字。
+  const finalShapeBodyDeformRef = useRef<Array<{ primitive: Primitive; partIndex: number }>>([])
+  const finalShapeCapDeformRef = useRef<Array<{ primitive: Primitive; partIndex: number }>>([])
+  // 表示中の完成メッシュを作ったときの地形厚み（mm）。
+  const finalShapeBuiltThicknessRef = useRef<number | null>(null)
   const finalShapeSectionRequestIdRef = useRef(0)
   // 表示中の断面元（完成メッシュ／分割パーツ）の版。再切断の要否判定に使う。
   const finalShapeSectionSourceIdRef = useRef(0)
@@ -3194,6 +3202,9 @@ export default function Preview3D({
     for (const s of split) prims.push(s)
     finalShapeSplitRef.current = null
     finalShapeSectionBodyRef.current = null
+    finalShapeBodyDeformRef.current = []
+    finalShapeDeformPartsRef.current = null
+    finalShapeBuiltThicknessRef.current = null
     for (const prim of prims) {
       try {
         viewerRef.current?.scene.primitives.remove(prim)
@@ -3879,6 +3890,7 @@ export default function Preview3D({
   const disposeFinalShapeSection = (): void => {
     const prims = finalShapeSectionPrimitiveRef.current
     finalShapeSectionPrimitiveRef.current = []
+    finalShapeCapDeformRef.current = []
     for (const p of prims) {
       try {
         viewerRef.current?.scene.primitives.remove(p)
@@ -3945,6 +3957,27 @@ export default function Preview3D({
     return true
   }
 
+  /**
+   * 地形厚みの変化を、形状を作り直さずに表示へ反映する。
+   * 底面が平坦なモデルは地形厚みを変えると底面だけが平行移動するため、底面フラグ
+   * 付きの頂点をシェーダーで動かせば毎フレーム追従できる（再計算・再取得なし）。
+   * 底面変形の対象が無いとき（平坦底面でない等）は何もしない（生成側で追随する）。
+   */
+  const applyFinalShapeBottomDeform = (thicknessMm: number = terrainThickness): void => {
+    const parts = finalShapeDeformPartsRef.current
+    const built = finalShapeBuiltThicknessRef.current
+    const render = finalShapeRenderRef.current
+    if (!parts || built === null || !render) return
+    const targets = bottomDeformTargets(parts, built, thicknessMm, render.positionScale)
+    const apply = (primitive: Primitive, partIndex: number): void => {
+      const target = targets[partIndex]
+      if (target) setBottomDeform(primitive, target.partShift, target.bottomShift)
+    }
+    for (const target of finalShapeBodyDeformRef.current) apply(target.primitive, target.partIndex)
+    for (const target of finalShapeCapDeformRef.current) apply(target.primitive, target.partIndex)
+    viewerRef.current?.scene.requestRender()
+  }
+
   // 完成メッシュからの断面表示。本体（最終形状プリミティブ）は形状を保ったまま
   // シェーダーでクリップし、切断面（キャップ）だけを常駐 Worker で作る。
   // 分割表示中は表示中の2パーツを、それぞれの相対位置で切る。
@@ -3996,23 +4029,34 @@ export default function Preview3D({
     const { buildSectionHatchPrimitive } = await import('../lib/sectionHatch')
     if (requestId !== finalShapeSectionRequestIdRef.current) return
     if (sourceId !== finalShapeSectionSourceIdRef.current) return
+    const deformParts = finalShapeDeformPartsRef.current
     const caps: Primitive[] = []
-    for (const cap of result.caps) {
+    const capTargets: Array<{ primitive: Primitive; partIndex: number }> = []
+    for (let i = 0; i < result.caps.length; i++) {
+      const cap = result.caps[i]
       if (!cap) continue
+      const part = deformParts?.[i]
       const capPrimitive = buildSectionHatchPrimitive(cap, {
         centerMatrix: render.centerMatrix,
         positionScale: render.positionScale,
         modelColor: render.color,
         flatShading: sectionFlatShadingRef.current,
         axis: 'x',
+        // 切断面の座標は表示オフセット込みなので、底面も同じ座標系で渡す。
+        bottomDeform: part?.bottomY != null ? { bottomY: part.bottomY + part.offsetY } : undefined,
       })
-      if (capPrimitive) caps.push(capPrimitive)
+      if (!capPrimitive) continue
+      caps.push(capPrimitive)
+      capTargets.push({ primitive: capPrimitive, partIndex: i })
     }
     disposeFinalShapeSection()
     for (const p of caps) {
       viewer.scene.primitives.add(p)
     }
     finalShapeSectionPrimitiveRef.current = caps
+    finalShapeCapDeformRef.current = capTargets
+    // 切断面は生成時の厚みで作られるため、現在の厚みへ合わせる。
+    applyFinalShapeBottomDeform()
     viewer.scene.requestRender()
   }
 
@@ -4160,6 +4204,8 @@ export default function Preview3D({
       frame: import('@machimoki/core').RawMesh
       buildings: import('@machimoki/core').RawMesh
     } | null,
+    // このメッシュを作ったときの地形厚み（mm）。底面のライブ変形の基準になる。
+    builtThicknessMm?: number,
   ): Promise<boolean> => {
     const viewer = viewerRef.current
     const bounds = selectionBounds
@@ -4203,6 +4249,16 @@ export default function Preview3D({
       }
       return { min, max }
     }
+    const yMin = (m: import('@machimoki/core').RawMesh): number => {
+      let min = Infinity
+      const pos = m.positions
+      for (let i = 1; i < pos.length; i += 3) {
+        if (pos[i] < min) min = pos[i]
+      }
+      return min
+    }
+    // 地形厚みのライブ変形に使うパーツ情報（null なら変形しない）。
+    let deformParts: BottomDeformPart[] | null = null
     disposeFinalShapePrimitive()
     if (useSplit && split) {
       // 合体メッシュの幅の SPLIT_GAP_RATIO を間隔にし、合成 bbox の中心が
@@ -4211,15 +4267,6 @@ export default function Preview3D({
       const whole = xBounds(mesh)
       const frameB = xBounds(split.frame)
       const buildingsB = xBounds(split.buildings)
-      const yMin = (m: import('@machimoki/core').RawMesh): number => {
-        let min = Infinity
-        const pos = m.positions
-        for (let i = 0; i < pos.length; i += 3) {
-          const y = pos[i * 3 + 1]
-          if (y < min) min = y
-        }
-        return min
-      }
       const frameMinY = yMin(split.frame)
       const buildingsMinY = yMin(split.buildings)
       const groundY = Math.min(frameMinY, buildingsMinY)
@@ -4239,6 +4286,8 @@ export default function Preview3D({
         ...baseOptions,
         offsetX: offsetFrame,
         offsetY: offsetFrameY,
+        // 土台の外形底面は地形厚みで動く。底面だけをシェーダーで動かすための目印。
+        bottomDeform: { bottomY: frameMinY },
       })
       const buildingsPrimitive = buildEngineMeshPrimitive(split.buildings, {
         ...baseOptions,
@@ -4262,13 +4311,28 @@ export default function Preview3D({
         { primitive: framePrimitive, minX: frameB.min, maxX: frameB.max },
         { primitive: buildingsPrimitive, minX: buildingsB.min, maxX: buildingsB.max },
       ]
+      finalShapeBodyDeformRef.current = [
+        { primitive: framePrimitive, partIndex: 0 },
+        { primitive: buildingsPrimitive, partIndex: 1 },
+      ]
+      // 土台は外形の底面が地形厚みで動き、建物パーツは接地させるため剛体で追従する。
+      deformParts = [
+        { minY: frameMinY, offsetY: offsetFrameY, bottomY: frameMinY },
+        { minY: buildingsMinY, offsetY: offsetBuildingsY, bottomY: null },
+      ]
     } else {
       const whole = xBounds(mesh)
-      const primitive = buildEngineMeshPrimitive(mesh, baseOptions)
+      const wholeMinY = yMin(mesh)
+      const primitive = buildEngineMeshPrimitive(mesh, {
+        ...baseOptions,
+        bottomDeform: { bottomY: wholeMinY },
+      })
       if (!primitive) throw new Error('最終形状メッシュが空でした')
       viewer.scene.primitives.add(primitive)
       finalShapePrimitiveRef.current = primitive
       finalShapeSectionBodyRef.current = [{ primitive, minX: whole.min, maxX: whole.max }]
+      finalShapeBodyDeformRef.current = [{ primitive, partIndex: 0 }]
+      deformParts = [{ minY: wholeMinY, offsetY: 0, bottomY: wholeMinY }]
     }
     // 断面はこの完成メッシュから毎回派生する（上書きしない）。
     finalShapeMeshRef.current = mesh
@@ -4282,6 +4346,12 @@ export default function Preview3D({
       cadShaded: true,
       shadows: ShadowMode.DISABLED,
     }
+    // 底面が平坦なときだけ、地形厚みを高さ方向の平行移動として毎フレーム反映できる。
+    finalShapeBuiltThicknessRef.current = builtThicknessMm ?? terrainThickness
+    finalShapeDeformPartsRef.current =
+      includeTerrain && flattenBottom && !reflectActualElevation ? deformParts : null
+    finalShapeCapDeformRef.current = []
+    applyFinalShapeBottomDeform()
     const wasActive = finalShapeActiveRef.current
     finalShapeActiveRef.current = true
     setFinalShapeOn(true)
@@ -4367,6 +4437,7 @@ export default function Preview3D({
           finalShapeWarningsRef.current,
           finalShapeRequestIdRef.current,
           stored ? { frame: stored.frame, buildings: stored.buildings } : undefined,
+          finalShapeBuiltThicknessRef.current ?? terrainThickness,
         )
         if (!updated) return
       }
@@ -4388,6 +4459,8 @@ export default function Preview3D({
     if (!viewer || !bounds) return
     // ジオメトリに影響するパラメータのみで永続キャッシュのキーにする（色は含めない）。
     const geometryKey = finalShapeGeometryKeyFor(bounds)
+    // このキーが表す地形厚み。底面のライブ変形の基準としてメッシュと一緒に記録する。
+    const builtThickness = terrainThickness
     // 同じ幾何キーの生成が進行中なら二重起動しない（建物/地形取得の重複を防ぐ）。
     if (finalShapeInFlightKeyRef.current === geometryKey) return
     finalShapeInFlightKeyRef.current = geometryKey
@@ -4395,7 +4468,10 @@ export default function Preview3D({
     finalShapeRequestIdRef.current = requestId
     // 生成完了まではベース再構築を後回しにする。
     finalShapeGeneratingRef.current = true
-    beginBusy()
+    // 既に完成形状を表示しているなら、作り直しの間もそれを出したまま背景で進める。
+    // 初回（未表示）だけオーバーレイを出し、厚みの連続変更では画面を塞がない。
+    const displayWasActive = finalShapeActiveRef.current
+    if (!displayWasActive) beginBusy()
     // 生成中は前の断面を表示し続ける（完了後に新しい断面へ差し替える）。
     try {
       // ネットワーク取得の前にキャッシュを照会する。ヒットしたらWorkerを起動しない。
@@ -4422,6 +4498,7 @@ export default function Preview3D({
           displayCached.warnings,
           requestId,
           splitOf(displayCached),
+          builtThickness,
         )
         if (finalized) showFinalShapeSection()
         return
@@ -4431,8 +4508,8 @@ export default function Preview3D({
         progress: 5,
         message: '最終形状: 建物データ取得中…',
         error: null,
-        // 断面ON中の再生成はフォアグラウンド（ローディング表示）にする。
-        background: false,
+        // 表示中の形状があるときは、作り直しの間もオーバーレイを出さない。
+        background: displayWasActive,
       })
       // 建物/地形は共有キャッシュから取得する（エクスポート経路と二重取得しない）。
       const meshParams = finalShapeMeshParams(bounds)
@@ -4445,7 +4522,7 @@ export default function Preview3D({
           progress: 30,
           message: '最終形状: 地形データ取得中…',
           error: null,
-          background: false,
+          background: displayWasActive,
         })
         terrainSample = await loadTerrainSample(meshParams)
         if (requestId !== finalShapeRequestIdRef.current) return
@@ -4455,7 +4532,7 @@ export default function Preview3D({
         progress: 55,
         message: '最終形状: 完成メッシュを生成中…',
         error: null,
-        background: false,
+        background: displayWasActive,
       })
       const options = finalShapeExportOptions()
       const built = await buildFinalShapeInWorker(
@@ -4476,8 +4553,7 @@ export default function Preview3D({
             progress: 55,
             message,
             error: null,
-            // 底面開口ON/断面ONの生成はユーザーに見える形（オーバーレイ）で行う。
-            background: false,
+            background: displayWasActive,
           })
         },
       )
@@ -4495,7 +4571,7 @@ export default function Preview3D({
         // 合体と split を両方保存する（エクスポートは合体メッシュを使う）。
         split: builtSplit,
       })
-      await finalizeFinalShapeMesh(mesh, warnings, requestId, builtSplit)
+      await finalizeFinalShapeMesh(mesh, warnings, requestId, builtSplit, options.terrainThickness)
       if (finalShapeActiveRef.current) showFinalShapeSection()
     } catch (err) {
       if (requestId !== finalShapeRequestIdRef.current) return
@@ -4512,7 +4588,7 @@ export default function Preview3D({
         background: true,
       })
     } finally {
-      endBusy()
+      if (!displayWasActive) endBusy()
       // 古い生成の後始末で新しい生成の状態を壊さない（requestId で判定）。
       if (requestId === finalShapeRequestIdRef.current) {
         finalShapeGeneratingRef.current = false
@@ -4521,10 +4597,10 @@ export default function Preview3D({
           finalShapeInFlightKeyRef.current = null
         }
         // 生成中に届いた最新の幾何キーがあれば、そのキーで再生成する
-        // （中間値は捨て、最後の値だけ生成する）。断面OFF・刻印OFFなら生成しない。
+        // （中間値は捨て、最後の値だけ生成する）。最終形状を表示しない設定なら生成しない。
         const requestedKey = finalShapeRequestedKeyRef.current
         if (
-          (sectionOnRef.current || engravingOnRef.current) &&
+          (finalShapeActiveRef.current || sectionOnRef.current || engravingOnRef.current) &&
           requestedKey !== null &&
           requestedKey !== geometryKey
         ) {
@@ -4665,6 +4741,12 @@ export default function Preview3D({
       // 連続変更は最後の値だけ生成する（中間値はタイマー破棄でスキップ）。
     }, 175)
   })
+
+  // 地形厚みは、底面が平坦なモデルなら底面の平行移動だけで表せる。完成メッシュを
+  // 作り直さずに底面を毎フレーム動かし、生成（デバウンス後1回）の完了を待たず追従する。
+  useEffect(() => {
+    applyFinalShapeBottomDeform(terrainThickness)
+  }, [terrainThickness])
 
   // 見た目（色）だけが変わった場合は生成せず、既存メッシュから
   // プリミティブを作り直す。見た目キーの変化時のみ実行する。

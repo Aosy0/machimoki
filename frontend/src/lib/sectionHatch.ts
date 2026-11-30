@@ -1,5 +1,6 @@
 import {
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   Color,
   ColorGeometryInstanceAttribute,
@@ -16,6 +17,7 @@ import {
 } from 'cesium'
 import type { RawMesh } from '@machimoki/core'
 import { CAD_LIGHTING_GLSL } from './cadShader'
+import { buildBottomFlags, type BottomDeformUniforms } from './bottomDeform'
 import { pickSectionColor } from './sectionColor'
 
 /** 切断面の陰影係数（CAD調の光量に合わせて少し落とす）。 */
@@ -33,6 +35,11 @@ const HATCH_LINE_FACTOR = 0.5
 /** この明度（sRGB輝度）未満のベース色には明るい線を使う（自動反転）。 */
 const HATCH_LINE_INVERT_LUM = 0.25
 
+/**
+ * 切断面（キャップ）用。bottomFlag と bottomDeform は地形厚みのライブ変形用で、
+ * 本体（SECTION_CAD_VERTEX_SHADER）と同じシフトを頂点とハッチUVの両方へ適用する
+ * （UVは切断平面内の表示メートルなので、動いた分を足せば模様が伸びない）。
+ */
 export const HATCH_VERTEX_SHADER = `
 in vec3 position3DHigh;
 in vec3 position3DLow;
@@ -40,6 +47,11 @@ in vec3 normal;
 in vec4 color;
 in float batchId;
 in vec2 hatchUV;
+in float bottomFlag;
+
+uniform vec3 bottomUp;
+uniform vec2 bottomDeform;
+uniform vec2 hatchUpAxis;
 
 out vec3 v_positionEC;
 out vec3 v_normalEC;
@@ -49,11 +61,13 @@ out vec2 v_hatch;
 void main()
 {
     vec4 p = czm_computePosition();
+    float bottomShift = bottomDeform.x + bottomDeform.y * bottomFlag;
+    p.xyz += bottomUp * bottomShift;
 
     v_positionEC = (czm_modelViewRelativeToEye * p).xyz;
     v_normalEC = czm_normal * normal;
     v_color = color;
-    v_hatch = hatchUV;
+    v_hatch = hatchUV + hatchUpAxis * bottomShift;
 
     gl_Position = czm_modelViewProjectionRelativeToEye * p;
 }
@@ -163,6 +177,11 @@ export interface SectionHatchOptions {
   flatShading?: boolean
   /** 切断軸（'x' = 東西方向、'z' = 南北方向の平面）。 */
   axis: 'x' | 'z'
+  /**
+   * 地形厚みのライブ変形を有効にする。y == bottomY の頂点を bottomFlag 属性で
+   * 1 にし、setBottomDeform の uniform（本体と同じ値）で動かす。
+   */
+  bottomDeform?: { bottomY: number }
 }
 
 /**
@@ -217,12 +236,41 @@ export function buildSectionHatchPrimitive(
     values: normalValues,
   })
   // hatchUV はカスタム頂点属性（シェーダー側の in vec2 hatchUV と対応）。
-  const withHatch = attributes as GeometryAttributes & { hatchUV: GeometryAttribute }
+  const withHatch = attributes as GeometryAttributes & {
+    hatchUV: GeometryAttribute
+    bottomFlag?: GeometryAttribute
+  }
   withHatch.hatchUV = new GeometryAttribute({
     componentDatatype: ComponentDatatype.FLOAT,
     componentsPerAttribute: 2,
     values: hatchValues,
   })
+  if (options.bottomDeform) {
+    withHatch.bottomFlag = new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 1,
+      values: buildBottomFlags(mesh.positions, options.bottomDeform.bottomY),
+    })
+  }
+  // 地形厚みのライブ変形の uniform（本体と同じ値を setBottomDeform で書き込む）。
+  // hatchUpAxis は上方向が hatchUV のどちらか（axis='x' は u、'z' は v）。
+  const appearance = new PerInstanceColorAppearance({
+    closed: true,
+    flat: false,
+    translucent: false,
+    vertexShaderSource: HATCH_VERTEX_SHADER,
+    fragmentShaderSource: hatchFragmentShader(options.flatShading ?? false),
+  })
+  Object.assign(appearance, {
+    uniforms: {
+      bottomUp: Cartesian3.normalize(
+        Matrix4.multiplyByPointAsVector(options.centerMatrix, Cartesian3.UNIT_Z, new Cartesian3()),
+        new Cartesian3(),
+      ),
+      bottomDeform: new Cartesian2(0, 0),
+      hatchUpAxis: new Cartesian2(options.axis === 'x' ? 1 : 0, options.axis === 'x' ? 0 : 1),
+    },
+  } satisfies { uniforms: BottomDeformUniforms & { hatchUpAxis: Cartesian2 } })
   return new Primitive({
     geometryInstances: new GeometryInstance({
       geometry: new Geometry({
@@ -238,13 +286,7 @@ export function buildSectionHatchPrimitive(
         ),
       },
     }),
-    appearance: new PerInstanceColorAppearance({
-      closed: true,
-      flat: false,
-      translucent: false,
-      vertexShaderSource: HATCH_VERTEX_SHADER,
-      fragmentShaderSource: hatchFragmentShader(options.flatShading ?? false),
-    }),
+    appearance,
     // 切断面に影は描画しない（最終形状の断面表示と同じ扱い）。
     shadows: ShadowMode.DISABLED,
     asynchronous: false,

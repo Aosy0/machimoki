@@ -1,5 +1,6 @@
 import {
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   Color,
   ColorGeometryInstanceAttribute,
@@ -21,6 +22,7 @@ import {
   SECTION_CAD_FRAGMENT_SHADER,
   SECTION_CAD_VERTEX_SHADER,
 } from './cadShader'
+import { buildBottomFlags, type BottomDeformUniforms } from './bottomDeform'
 
 export interface EngineMeshPrimitiveOptions {
   /** bounds 中心の ENU フレーム。 */
@@ -43,9 +45,14 @@ export interface EngineMeshPrimitiveOptions {
    * 持ち、setSectionClip で切り取る側を捨てられる（本体の再構築は不要）。
    */
   sectionClip?: boolean
+  /**
+   * 地形厚みのライブ変形を有効にする。y == bottomY の頂点を bottomFlag 属性で
+   * 1 にし、setBottomDeform の uniform で動かせるようにする（再構築は不要）。
+   */
+  bottomDeform?: { bottomY: number }
 }
 
-export interface SectionClipUniforms {
+export interface SectionClipUniforms extends BottomDeformUniforms {
   /** 残す側（+1: x >= cutoff、-1: x <= cutoff、0: 無効）。 */
   sectionCutDir: number
   /** dir * cutoff（切断位置）。 */
@@ -160,16 +167,26 @@ export function buildEngineMeshPrimitive(
     values: normalValues,
   })
   const useSectionClip = options.sectionClip === true
+  const customAttributes = attributes as GeometryAttributes & {
+    sectionX?: GeometryAttribute
+    bottomFlag?: GeometryAttribute
+  }
   if (useSectionClip) {
     // 元メッシュ座標のX（表示オフセット込みの position とは別に持つ）。
     const sectionXValues = new Float32Array(count)
     for (let i = 0; i < count; i++) sectionXValues[i] = mesh.positions[i * 3]
-    ;(attributes as GeometryAttributes & { sectionX: GeometryAttribute }).sectionX =
-      new GeometryAttribute({
-        componentDatatype: ComponentDatatype.FLOAT,
-        componentsPerAttribute: 1,
-        values: sectionXValues,
-      })
+    customAttributes.sectionX = new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 1,
+      values: sectionXValues,
+    })
+  }
+  if (useSectionClip && options.bottomDeform) {
+    customAttributes.bottomFlag = new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 1,
+      values: buildBottomFlags(mesh.positions, options.bottomDeform.bottomY),
+    })
   }
   let vertexShaderSource: string | undefined
   let fragmentShaderSource: string | undefined
@@ -188,7 +205,17 @@ export function buildEngineMeshPrimitive(
     fragmentShaderSource,
   })
   if (useSectionClip) {
-    ;(appearance as SectionClipAppearance).uniforms = { sectionCutDir: 0, sectionCutX: 0 }
+    // 底面変形の基準方向（モデルの上 = ENU ローカルの +z）。
+    const bottomUp = Cartesian3.normalize(
+      Matrix4.multiplyByPointAsVector(options.centerMatrix, Cartesian3.UNIT_Z, new Cartesian3()),
+      new Cartesian3(),
+    )
+    ;(appearance as SectionClipAppearance).uniforms = {
+      sectionCutDir: 0,
+      sectionCutX: 0,
+      bottomUp,
+      bottomDeform: new Cartesian2(0, 0),
+    }
   }
   return new Primitive({
     geometryInstances: new GeometryInstance({

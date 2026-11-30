@@ -110,6 +110,11 @@ void main()
  * uniform（sectionCutDir, sectionCutX）から切断面のどちら側かを補間し、
  * 切り取る側のフラグメントを捨てる。本体のジオメトリは作り直さない。
  * sectionCutDir=0 でクリップ無効。
+ *
+ * bottomFlag と bottomDeform は地形厚みのライブ変形用。地形厚みは底面だけを
+ * ΔT だけ平行移動させるので、底面の頂点（bottomFlag=1）を world 上方向へ
+ * 動かせば形状の再計算なしで毎フレーム追従できる。bottomDeform.x は分割表示の
+ * 接地合わせ（パーツ全体）、bottomDeform.y は底面の増減分。
  */
 export const SECTION_CAD_VERTEX_SHADER = `
 in vec3 position3DHigh;
@@ -117,10 +122,13 @@ in vec3 position3DLow;
 in vec3 normal;
 in vec4 color;
 in float sectionX;
+in float bottomFlag;
 in float batchId;
 
 uniform float sectionCutDir;
 uniform float sectionCutX;
+uniform vec3 bottomUp;
+uniform vec2 bottomDeform;
 
 out vec3 v_positionEC;
 out vec4 v_color;
@@ -129,6 +137,7 @@ out float v_sectionClip;
 void main()
 {
     vec4 p = czm_computePosition();
+    p.xyz += bottomUp * (bottomDeform.x + bottomDeform.y * bottomFlag);
 
     v_positionEC = (czm_modelViewRelativeToEye * p).xyz;
     v_color = color;
