@@ -2,26 +2,16 @@ import { setWasmUrl } from 'manifold-3d/lib/wasm.js'
 import wasmUrl from 'manifold-3d/manifold.wasm?url'
 import { createSectionSlicer, type SectionSlicer } from '../../../core/src/sectionSlicer.ts'
 import type { RawMesh } from '../../../core/src/types.ts'
-import { splitSectionMesh } from '../lib/sectionSplit'
 
 // メインスレッドの manifoldRuntime と同じ理由で WASM URL を明示する。
 setWasmUrl(wasmUrl)
 
 export interface SectionSourcePart {
-  id: string
   mesh: RawMesh
   /** 表示時の X 方向オフセット（分割表示のギャップ）。 */
   offsetX: number
   /** 表示時の Y 方向オフセット（高さ合わせ）。 */
   offsetY: number
-}
-
-export interface SectionCutPart {
-  id: string
-  /** 断面の奥側（表示用）。座標は表示オフセット込み。 */
-  body: RawMesh | null
-  /** 断面の切断面（ハッチ表示用）。座標は表示オフセット込み。 */
-  cut: RawMesh | null
 }
 
 export type SectionWorkerRequest =
@@ -30,7 +20,12 @@ export type SectionWorkerRequest =
   | { type: 'cut'; requestId: number; sourceKey: number; t: number; keep: 'min' | 'max' }
 
 export type SectionWorkerResponse =
-  | { type: 'result'; requestId: number; parts: SectionCutPart[] }
+  | {
+      type: 'result'
+      requestId: number
+      /** パーツ順の切断面（表示オフセット焼込済み）。無いパーツは null。 */
+      caps: (RawMesh | null)[]
+    }
   | { type: 'error'; requestId: number; message: string }
 
 // 断面の元メッシュ（表示中は分割パーツ、非分割は合体メッシュ1件）。
@@ -79,28 +74,16 @@ async function cut(msg: Extract<SectionWorkerRequest, { type: 'cut' }>): Promise
   }
   try {
     const activeSlicer = await getSlicer(msg.sourceKey)
-    const slices = activeSlicer.slice(msg.t, msg.keep)
-    const parts: SectionCutPart[] = []
+    const caps = activeSlicer.slice(msg.t, msg.keep)
     const transfer: Transferable[] = []
-    for (let i = 0; i < sourceParts.length; i++) {
-      const part = sourceParts[i]
-      const slice = slices[i]
-      if (!slice) {
-        parts.push({ id: part.id, body: null, cut: null })
-        continue
-      }
-      const { cut: sectionCut, body } = splitSectionMesh(slice.mesh, 'x', slice.offset)
-      // 切断面だけでなく本体にも表示オフセットを焼き込む（両方そろえないと
-      // 分割表示の位置に載らず、2パーツの本体が中央で重なる）。
-      bakeOffset(sectionCut, part.offsetX, part.offsetY)
-      bakeOffset(body, part.offsetX, part.offsetY)
-      const cutMesh = sectionCut.indices.length > 0 ? sectionCut : null
-      const bodyMesh = body.indices.length > 0 ? body : null
-      if (cutMesh) transfer.push(cutMesh.positions.buffer, cutMesh.indices.buffer)
-      if (bodyMesh) transfer.push(bodyMesh.positions.buffer, bodyMesh.indices.buffer)
-      parts.push({ id: part.id, body: bodyMesh, cut: cutMesh })
+    for (let i = 0; i < caps.length; i++) {
+      const cap = caps[i]
+      if (!cap) continue
+      // 切断面も表示位置に重ねる（本体と同じオフセットを焼き込む）。
+      bakeOffset(cap, sourceParts[i].offsetX, sourceParts[i].offsetY)
+      transfer.push(cap.positions.buffer, cap.indices.buffer)
     }
-    post({ type: 'result', requestId, parts }, transfer)
+    post({ type: 'result', requestId, caps }, transfer)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     post({ type: 'error', requestId, message })

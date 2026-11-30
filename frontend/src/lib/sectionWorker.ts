@@ -1,14 +1,14 @@
+import type { RawMesh } from '@machimoki/core'
 import type {
-  SectionCutPart,
   SectionSourcePart,
   SectionWorkerRequest,
   SectionWorkerResponse,
 } from '../workers/section.worker.ts'
 
-export type { SectionCutPart, SectionSourcePart } from '../workers/section.worker.ts'
+export type { SectionSourcePart } from '../workers/section.worker.ts'
 
 export type SectionCutResult =
-  | { status: 'ok'; parts: SectionCutPart[] }
+  | { status: 'ok'; caps: (RawMesh | null)[] }
   | { status: 'stale' }
   | { status: 'error'; error: Error }
 
@@ -73,7 +73,7 @@ function handleMessage(event: MessageEvent<SectionWorkerResponse>): void {
   const current = inFlight
   inFlight = null
   if (msg.type === 'result') {
-    current.resolve({ status: 'ok', parts: msg.parts })
+    current.resolve({ status: 'ok', caps: msg.caps })
   } else {
     current.resolve({ status: 'error', error: new Error(msg.message) })
     // 失敗した状態を引きずらないよう、次回は新しい Worker でやり直す。

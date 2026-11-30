@@ -104,3 +104,51 @@ void main()
     out_FragColor = czm_gammaCorrect(vec4(v_color.rgb * cadFacetLightFactor(v_positionEC), v_color.a));
 }
 `
+
+/**
+ * 断面表示の本体用。頂点ごとの元メッシュX座標（sectionX）と断面位置の
+ * uniform（sectionCutDir, sectionCutX）から切断面のどちら側かを補間し、
+ * 切り取る側のフラグメントを捨てる。本体のジオメトリは作り直さない。
+ * sectionCutDir=0 でクリップ無効。
+ */
+export const SECTION_CAD_VERTEX_SHADER = `
+in vec3 position3DHigh;
+in vec3 position3DLow;
+in vec3 normal;
+in vec4 color;
+in float sectionX;
+in float batchId;
+
+uniform float sectionCutDir;
+uniform float sectionCutX;
+
+out vec3 v_positionEC;
+out vec4 v_color;
+out float v_sectionClip;
+
+void main()
+{
+    vec4 p = czm_computePosition();
+
+    v_positionEC = (czm_modelViewRelativeToEye * p).xyz;
+    v_color = color;
+    v_sectionClip = sectionCutDir * sectionX - sectionCutX;
+
+    gl_Position = czm_modelViewProjectionRelativeToEye * p;
+}
+`
+
+export const SECTION_CAD_FRAGMENT_SHADER = `
+in vec3 v_positionEC;
+in vec4 v_color;
+in float v_sectionClip;
+
+${CAD_FACET_LIGHTING_GLSL}
+
+void main()
+{
+    // 切断平面の外側（残さない側）は描かない。
+    if (v_sectionClip < 0.0) discard;
+    out_FragColor = czm_gammaCorrect(vec4(v_color.rgb * cadFacetLightFactor(v_positionEC), v_color.a));
+}
+`

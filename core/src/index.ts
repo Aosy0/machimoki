@@ -69,7 +69,7 @@ export {
 } from './manifoldOps.js'
 export type { SectionAxis } from './manifoldOps.js'
 export { createSectionSlicer } from './sectionSlicer.js'
-export type { SectionSlicer, SectionSlice } from './sectionSlicer.js'
+export type { SectionSlicer } from './sectionSlicer.js'
 
 export type {
   Bounds,

@@ -15,7 +15,12 @@ import {
   ShadowMode,
 } from 'cesium'
 import type { RawMesh } from '@machimoki/core'
-import { CAD_FRAGMENT_SHADER, CAD_VERTEX_SHADER } from './cadShader'
+import {
+  CAD_FRAGMENT_SHADER,
+  CAD_VERTEX_SHADER,
+  SECTION_CAD_FRAGMENT_SHADER,
+  SECTION_CAD_VERTEX_SHADER,
+} from './cadShader'
 
 export interface EngineMeshPrimitiveOptions {
   /** bounds 中心の ENU フレーム。 */
@@ -33,6 +38,34 @@ export interface EngineMeshPrimitiveOptions {
   offsetX?: number
   /** モデル単位（positionScale 適用前）のYオフセット。分割表示の接地合わせ用。 */
   offsetY?: number
+  /**
+   * 断面表示用のクリップを有効にする。元メッシュのX座標を sectionX 属性として
+   * 持ち、setSectionClip で切り取る側を捨てられる（本体の再構築は不要）。
+   */
+  sectionClip?: boolean
+}
+
+export interface SectionClipUniforms {
+  /** 残す側（+1: x >= cutoff、-1: x <= cutoff、0: 無効）。 */
+  sectionCutDir: number
+  /** dir * cutoff（切断位置）。 */
+  sectionCutX: number
+}
+
+export type SectionClipAppearance = PerInstanceColorAppearance & {
+  uniforms: SectionClipUniforms
+}
+
+/**
+ * 本体の断面クリップ境界を更新する（ジオメトリは作り直さない）。
+ * dir=+1 は x >= cutoff、dir=-1 は x <= cutoff を残す。dir=0 でクリップ無効。
+ */
+export function setSectionClip(primitive: Primitive, dir: number, cutoff: number): void {
+  const appearance = primitive.appearance as SectionClipAppearance | undefined
+  const uniforms = appearance?.uniforms
+  if (!uniforms) return
+  uniforms.sectionCutDir = dir
+  uniforms.sectionCutX = dir * cutoff
 }
 
 // 三角形法線を頂点に累積して正規化する（solidTerrain と同様の処理）。
@@ -126,6 +159,37 @@ export function buildEngineMeshPrimitive(
     componentsPerAttribute: 3,
     values: normalValues,
   })
+  const useSectionClip = options.sectionClip === true
+  if (useSectionClip) {
+    // 元メッシュ座標のX（表示オフセット込みの position とは別に持つ）。
+    const sectionXValues = new Float32Array(count)
+    for (let i = 0; i < count; i++) sectionXValues[i] = mesh.positions[i * 3]
+    ;(attributes as GeometryAttributes & { sectionX: GeometryAttribute }).sectionX =
+      new GeometryAttribute({
+        componentDatatype: ComponentDatatype.FLOAT,
+        componentsPerAttribute: 1,
+        values: sectionXValues,
+      })
+  }
+  let vertexShaderSource: string | undefined
+  let fragmentShaderSource: string | undefined
+  if (useSectionClip) {
+    vertexShaderSource = SECTION_CAD_VERTEX_SHADER
+    fragmentShaderSource = SECTION_CAD_FRAGMENT_SHADER
+  } else if (options.cadShaded) {
+    vertexShaderSource = CAD_VERTEX_SHADER
+    fragmentShaderSource = CAD_FRAGMENT_SHADER
+  }
+  const appearance = new PerInstanceColorAppearance({
+    closed: true,
+    flat: options.flat ?? false,
+    translucent: false,
+    vertexShaderSource,
+    fragmentShaderSource,
+  })
+  if (useSectionClip) {
+    ;(appearance as SectionClipAppearance).uniforms = { sectionCutDir: 0, sectionCutX: 0 }
+  }
   return new Primitive({
     geometryInstances: new GeometryInstance({
       geometry: new Geometry({
@@ -138,13 +202,7 @@ export function buildEngineMeshPrimitive(
         color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(options.color)),
       },
     }),
-    appearance: new PerInstanceColorAppearance({
-      closed: true,
-      flat: options.flat ?? false,
-      translucent: false,
-      vertexShaderSource: options.cadShaded ? CAD_VERTEX_SHADER : undefined,
-      fragmentShaderSource: options.cadShaded ? CAD_FRAGMENT_SHADER : undefined,
-    }),
+    appearance,
     // 外殻と同様に影を描画する。
     shadows: options.shadows ?? ShadowMode.ENABLED,
     asynchronous: false,
