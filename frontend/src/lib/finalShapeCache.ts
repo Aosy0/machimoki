@@ -6,10 +6,16 @@
  * 失敗時（容量不足・未対応環境など）は黙って諦め、従来生成にフォールバックする。
  */
 
+/** キャッシュ形式。互換性が変わるたびに上げて、古いエントリを捨てる。 */
+const CACHE_FORMAT = 2
+
 export interface FinalShapeCacheEntry {
+  format: number
   key: string
   positions: Float32Array
   indices: Uint32Array
+  /** 空洞面の移動方向（底面開口時のみ）。プレビューのシェル厚み変形用。 */
+  shellDirs?: Float32Array
   warnings: string[]
   /** 分割エクスポート用のスケール済み地形スラブ（地形なしは null） */
   terrainMesh?: { positions: Float32Array; indices: Uint32Array } | null
@@ -17,15 +23,23 @@ export interface FinalShapeCacheEntry {
   split?: CachedSplitMesh | null
 }
 
+/** キャッシュする1パーツ分のメッシュ。 */
+export interface CachedMeshPart {
+  positions: Float32Array
+  indices: Uint32Array
+  shellDirs?: Float32Array
+}
+
 /** 分割の 2 パーツ（地形枠 / 建物）。 */
 export interface CachedSplitMesh {
-  frame: { positions: Float32Array; indices: Uint32Array }
-  buildings: { positions: Float32Array; indices: Uint32Array }
+  frame: CachedMeshPart
+  buildings: CachedMeshPart
 }
 
 export interface CachedFinalShapeMesh {
   positions: Float32Array
   indices: Uint32Array
+  shellDirs?: Float32Array
   warnings: string[]
   /** 分割エクスポート用のスケール済み地形スラブ（地形なしは null） */
   terrainMesh: { positions: Float32Array; indices: Uint32Array } | null
@@ -66,13 +80,16 @@ function closeDb(db: IDBDatabase): void {
   }
 }
 
-/** メッシュ部分（positions/indices）の形式を検証する。 */
-function asValidPart(value: unknown): { positions: Float32Array; indices: Uint32Array } | null {
+/** メッシュ部分（positions/indices/shellDirs）の形式を検証する。 */
+function asValidPart(value: unknown): CachedMeshPart | null {
   if (value == null || typeof value !== 'object') return null
-  const part = value as { positions?: unknown; indices?: unknown }
-  return part.positions instanceof Float32Array && part.indices instanceof Uint32Array
-    ? { positions: part.positions, indices: part.indices }
-    : null
+  const part = value as { positions?: unknown; indices?: unknown; shellDirs?: unknown }
+  if (!(part.positions instanceof Float32Array) || !(part.indices instanceof Uint32Array)) {
+    return null
+  }
+  const valid: CachedMeshPart = { positions: part.positions, indices: part.indices }
+  if (part.shellDirs instanceof Float32Array) valid.shellDirs = part.shellDirs
+  return valid
 }
 
 /** 分割の 2 パーツを検証する（どちらかが壊れていれば null）。 */
@@ -88,12 +105,14 @@ function asValidSplit(value: unknown): CachedSplitMesh | null {
 function asValidEntry(value: unknown, key: string): CachedFinalShapeMesh | null {
   if (value == null || typeof value !== 'object') return null
   const entry = value as Partial<FinalShapeCacheEntry> & { key?: unknown }
+  if (entry.format !== CACHE_FORMAT) return null
   if (entry.key !== key) return null
   if (!(entry.positions instanceof Float32Array)) return null
   if (!(entry.indices instanceof Uint32Array)) return null
   return {
     positions: entry.positions,
     indices: entry.indices,
+    shellDirs: entry.shellDirs instanceof Float32Array ? entry.shellDirs : undefined,
     warnings: Array.isArray(entry.warnings)
       ? entry.warnings.filter((w) => typeof w === 'string')
       : [],
@@ -165,21 +184,28 @@ function isQuotaExceeded(err: unknown): boolean {
   )
 }
 
-export async function saveFinalShapeCache(entry: FinalShapeCacheEntry): Promise<void> {
+export async function saveFinalShapeCache(
+  entry: Omit<FinalShapeCacheEntry, 'format'>,
+): Promise<void> {
   try {
     if (typeof indexedDB === 'undefined') return
+    // 形式番号は保存側で必ず付ける（読み込み時に古い形式を捨てるため）。
+    const stamped: FinalShapeCacheEntry = { ...entry, format: CACHE_FORMAT }
     // 大きすぎるメッシュは保存しない（分割用の地形メッシュ・分割パーツも含める）。
     const terrainBytes = entry.terrainMesh
       ? entry.terrainMesh.positions.byteLength + entry.terrainMesh.indices.byteLength
       : 0
+    const partBytes = (part: CachedMeshPart): number =>
+      part.positions.byteLength + part.indices.byteLength + (part.shellDirs?.byteLength ?? 0)
     const splitBytes = entry.split
-      ? entry.split.frame.positions.byteLength +
-        entry.split.frame.indices.byteLength +
-        entry.split.buildings.positions.byteLength +
-        entry.split.buildings.indices.byteLength
+      ? partBytes(entry.split.frame) + partBytes(entry.split.buildings)
       : 0
     if (
-      entry.positions.byteLength + entry.indices.byteLength + terrainBytes + splitBytes >
+      entry.positions.byteLength +
+        entry.indices.byteLength +
+        (entry.shellDirs?.byteLength ?? 0) +
+        terrainBytes +
+        splitBytes >
       MAX_CACHE_BYTES
     ) {
       return
@@ -187,13 +213,13 @@ export async function saveFinalShapeCache(entry: FinalShapeCacheEntry): Promise<
     const db = await openDb()
     if (!db) return
     try {
-      await putEntry(db, entry)
+      await putEntry(db, stamped)
     } catch (err) {
       if (!isQuotaExceeded(err)) return
       // 容量不足なら全消去して1回だけ再試行し、ダメなら黙って諦める。
       try {
         await clearStore(db)
-        await putEntry(db, entry)
+        await putEntry(db, stamped)
       } catch {
         void 0
       }

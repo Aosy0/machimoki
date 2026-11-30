@@ -154,7 +154,11 @@ import {
   terminateSectionWorker,
 } from '../lib/sectionWorker'
 import type { SectionSourcePart } from '../lib/sectionWorker'
-import { buildEngineMeshPrimitive, setSectionClip } from '../lib/engineMeshPrimitive'
+import {
+  buildEngineMeshPrimitive,
+  setSectionClip,
+  setShellDeform,
+} from '../lib/engineMeshPrimitive'
 import { type BottomDeformPart, bottomDeformTargets, setBottomDeform } from '../lib/bottomDeform'
 import {
   buildingMeshesKey,
@@ -933,6 +937,8 @@ export default function Preview3D({
   const finalShapeCapDeformRef = useRef<Array<{ primitive: Primitive; partIndex: number }>>([])
   // 表示中の完成メッシュを作ったときの地形厚み（mm）。
   const finalShapeBuiltThicknessRef = useRef<number | null>(null)
+  // このメッシュを作ったときのシェル厚み（mm）。空洞面のライブ変形の基準になる。
+  const finalShapeBuiltShellRef = useRef<number | null>(null)
   const finalShapeSectionRequestIdRef = useRef(0)
   // 表示中の断面元（完成メッシュ／分割パーツ）の版。再切断の要否判定に使う。
   const finalShapeSectionSourceIdRef = useRef(0)
@@ -3205,6 +3211,7 @@ export default function Preview3D({
     finalShapeBodyDeformRef.current = []
     finalShapeDeformPartsRef.current = null
     finalShapeBuiltThicknessRef.current = null
+    finalShapeBuiltShellRef.current = null
     for (const prim of prims) {
       try {
         viewerRef.current?.scene.primitives.remove(prim)
@@ -3978,6 +3985,23 @@ export default function Preview3D({
     viewerRef.current?.scene.requestRender()
   }
 
+  /**
+   * シェル厚みの変化を、形状を作り直さずに表示へ反映する。
+   * 空洞面（内壁・天井）の頂点は厚みの増減分だけ移動方向へ動くので、
+   * メッシュが持つ shellDirs とシェーダーの uniform だけで毎フレーム追従できる。
+   * 空洞面を持たないモデルでは何も起きない（生成側で追随する）。
+   */
+  const applyFinalShapeShellDeform = (shellMm: number = shellThickness): void => {
+    const built = finalShapeBuiltShellRef.current
+    const render = finalShapeRenderRef.current
+    if (built === null || !render) return
+    const shift = ((shellMm - built) / 1000) * render.positionScale
+    for (const target of finalShapeBodyDeformRef.current) {
+      setShellDeform(target.primitive, shift)
+    }
+    viewerRef.current?.scene.requestRender()
+  }
+
   // 完成メッシュからの断面表示。本体（最終形状プリミティブ）は形状を保ったまま
   // シェーダーでクリップし、切断面（キャップ）だけを常駐 Worker で作る。
   // 分割表示中は表示中の2パーツを、それぞれの相対位置で切る。
@@ -4206,6 +4230,8 @@ export default function Preview3D({
     } | null,
     // このメッシュを作ったときの地形厚み（mm）。底面のライブ変形の基準になる。
     builtThicknessMm?: number,
+    // このメッシュを作ったときのシェル厚み（mm）。空洞面のライブ変形の基準になる。
+    builtShellMm?: number,
   ): Promise<boolean> => {
     const viewer = viewerRef.current
     const bounds = selectionBounds
@@ -4350,8 +4376,10 @@ export default function Preview3D({
     finalShapeBuiltThicknessRef.current = builtThicknessMm ?? terrainThickness
     finalShapeDeformPartsRef.current =
       includeTerrain && flattenBottom && !reflectActualElevation ? deformParts : null
+    finalShapeBuiltShellRef.current = builtShellMm ?? shellThickness
     finalShapeCapDeformRef.current = []
     applyFinalShapeBottomDeform()
+    applyFinalShapeShellDeform()
     const wasActive = finalShapeActiveRef.current
     finalShapeActiveRef.current = true
     setFinalShapeOn(true)
@@ -4438,6 +4466,7 @@ export default function Preview3D({
           finalShapeRequestIdRef.current,
           stored ? { frame: stored.frame, buildings: stored.buildings } : undefined,
           finalShapeBuiltThicknessRef.current ?? terrainThickness,
+          finalShapeBuiltShellRef.current ?? shellThickness,
         )
         if (!updated) return
       }
@@ -4459,8 +4488,9 @@ export default function Preview3D({
     if (!viewer || !bounds) return
     // ジオメトリに影響するパラメータのみで永続キャッシュのキーにする（色は含めない）。
     const geometryKey = finalShapeGeometryKeyFor(bounds)
-    // このキーが表す地形厚み。底面のライブ変形の基準としてメッシュと一緒に記録する。
+    // このキーが表す地形厚み・シェル厚み。ライブ変形の基準としてメッシュと一緒に記録する。
     const builtThickness = terrainThickness
+    const builtShell = shellThickness
     // 同じ幾何キーの生成が進行中なら二重起動しない（建物/地形取得の重複を防ぐ）。
     if (finalShapeInFlightKeyRef.current === geometryKey) return
     finalShapeInFlightKeyRef.current = geometryKey
@@ -4499,6 +4529,7 @@ export default function Preview3D({
           requestId,
           splitOf(displayCached),
           builtThickness,
+          builtShell,
         )
         if (finalized) showFinalShapeSection()
         return
@@ -4566,12 +4597,20 @@ export default function Preview3D({
         key: geometryKey,
         positions: mesh.positions,
         indices: mesh.indices,
+        shellDirs: mesh.shellDirs,
         warnings,
         terrainMesh,
         // 合体と split を両方保存する（エクスポートは合体メッシュを使う）。
         split: builtSplit,
       })
-      await finalizeFinalShapeMesh(mesh, warnings, requestId, builtSplit, options.terrainThickness)
+      await finalizeFinalShapeMesh(
+        mesh,
+        warnings,
+        requestId,
+        builtSplit,
+        options.terrainThickness,
+        options.shellThickness,
+      )
       if (finalShapeActiveRef.current) showFinalShapeSection()
     } catch (err) {
       if (requestId !== finalShapeRequestIdRef.current) return
@@ -4670,6 +4709,7 @@ export default function Preview3D({
         key: geometryKey,
         positions: mesh.positions,
         indices: mesh.indices,
+        shellDirs: mesh.shellDirs,
         warnings,
         terrainMesh,
         split: builtSplit,
@@ -4747,6 +4787,12 @@ export default function Preview3D({
   useEffect(() => {
     applyFinalShapeBottomDeform(terrainThickness)
   }, [terrainThickness])
+
+  // シェル厚みは空洞面（内壁・天井）だけを厚みの増減分だけ動かせば表せる。
+  // 完成メッシュの再生成（数秒）を待たずに追従させる。
+  useEffect(() => {
+    applyFinalShapeShellDeform(shellThickness)
+  }, [shellThickness])
 
   // 見た目（色）だけが変わった場合は生成せず、既存メッシュから
   // プリミティブを作り直す。見た目キーの変化時のみ実行する。

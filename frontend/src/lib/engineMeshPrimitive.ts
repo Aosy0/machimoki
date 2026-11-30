@@ -57,6 +57,8 @@ export interface SectionClipUniforms extends BottomDeformUniforms {
   sectionCutDir: number
   /** dir * cutoff（切断位置）。 */
   sectionCutX: number
+  /** シェル厚みの増減分（表示単位）。shellDir 方向へ動かす。 */
+  shellShift: number
 }
 
 export type SectionClipAppearance = PerInstanceColorAppearance & {
@@ -73,6 +75,17 @@ export function setSectionClip(primitive: Primitive, dir: number, cutoff: number
   if (!uniforms) return
   uniforms.sectionCutDir = dir
   uniforms.sectionCutX = dir * cutoff
+}
+
+/**
+ * 中空モデルの空洞面を、シェル厚みの増減分だけ動かす（ジオメトリは作り直さない）。
+ * shift は表示単位。メッシュが空洞面の移動方向を持たない場合は何も起きない。
+ */
+export function setShellDeform(primitive: Primitive, shift: number): void {
+  const appearance = primitive.appearance as SectionClipAppearance | undefined
+  const uniforms = appearance?.uniforms
+  if (!uniforms) return
+  uniforms.shellShift = shift
 }
 
 // 三角形法線を頂点に累積して正規化する（solidTerrain と同様の処理）。
@@ -170,6 +183,7 @@ export function buildEngineMeshPrimitive(
   const customAttributes = attributes as GeometryAttributes & {
     sectionX?: GeometryAttribute
     bottomFlag?: GeometryAttribute
+    shellDir?: GeometryAttribute
   }
   if (useSectionClip) {
     // 元メッシュ座標のX（表示オフセット込みの position とは別に持つ）。
@@ -186,6 +200,27 @@ export function buildEngineMeshPrimitive(
       componentDatatype: ComponentDatatype.FLOAT,
       componentsPerAttribute: 1,
       values: buildBottomFlags(mesh.positions, options.bottomDeform.bottomY),
+    })
+  }
+  const shellDirs = useSectionClip ? mesh.shellDirs : undefined
+  if (shellDirs && shellDirs.length === count * 3) {
+    // 空洞面の移動方向（メッシュ座標）を ENU ローカル経由で ECEF の向きに直す。
+    const shellDirValues = new Float32Array(count * 3)
+    const dirScratch = new Cartesian3()
+    const ecefDirScratch = new Cartesian3()
+    for (let i = 0; i < count; i++) {
+      dirScratch.x = shellDirs[i * 3]
+      dirScratch.y = -shellDirs[i * 3 + 2]
+      dirScratch.z = shellDirs[i * 3 + 1]
+      Matrix4.multiplyByPointAsVector(options.centerMatrix, dirScratch, ecefDirScratch)
+      shellDirValues[i * 3] = ecefDirScratch.x
+      shellDirValues[i * 3 + 1] = ecefDirScratch.y
+      shellDirValues[i * 3 + 2] = ecefDirScratch.z
+    }
+    customAttributes.shellDir = new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 3,
+      values: shellDirValues,
     })
   }
   let vertexShaderSource: string | undefined
@@ -215,6 +250,7 @@ export function buildEngineMeshPrimitive(
       sectionCutX: 0,
       bottomUp,
       bottomDeform: new Cartesian2(0, 0),
+      shellShift: 0,
     }
   }
   return new Primitive({

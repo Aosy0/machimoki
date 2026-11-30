@@ -144,6 +144,12 @@ export interface ValidationResult {
 export interface RawMesh {
   positions: Float32Array
   indices: Uint32Array
+  /**
+   * 底面開口（中空化）時のシェル厚みライブ変形用。空洞面（内壁・天井）の頂点に、
+   * シェル厚みを 1（モデル単位 = 印刷mm/1000）増やしたときの移動方向を入れる。
+   * 空洞面以外の頂点は 0。プレビューのシェーダー変形だけが使う。
+   */
+  shellDirs?: Float32Array
 }
 
 /** 橋梁・道路レイヤーのメッシュ（engine 座標・実寸メートル）。 */

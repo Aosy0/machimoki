@@ -76,6 +76,123 @@ export async function createManifoldFromMesh(mesh: RawMesh): Promise<Manifold> {
 }
 
 /**
+ * 空洞面（ボイド）の三角形に付ける originalID を1つ予約する。
+ *
+ * 予約した ID を持つ三角形は、その後のブール演算の結果でも runOriginalID で
+ * 空洞の面として識別できる（プレビューのシェル厚み変形が使う）。
+ */
+export async function reserveVoidId(): Promise<number> {
+  const wasm = await getWasm()
+  return wasm.Manifold.reserveIDs(1)
+}
+
+/**
+ * 全三角形が `originalId` 由来になるように RawMesh から Manifold を作る。
+ * 通常の createManifoldFromMesh と同じく、重複頂点はマージする。
+ */
+export async function createManifoldFromMeshWithId(
+  mesh: RawMesh,
+  originalId: number,
+): Promise<Manifold> {
+  const wasm = await getWasm()
+  const { Manifold: ManifoldCtor, Mesh } = wasm
+  const meshObj = new Mesh({
+    ...rawToMeshOptions(mesh),
+    runIndex: new Uint32Array([0, mesh.indices.length]),
+    runOriginalID: new Uint32Array([originalId]),
+  })
+  meshObj.merge()
+  return new ManifoldCtor(meshObj)
+}
+
+/** 頂点ごとの面法線を「同じ面は1回だけ」で数えるための上限。 */
+const MAX_SURFACE_BUCKETS = 1024
+
+/**
+ * `originalId` 由来の三角形（空洞面）が接する頂点に、シェル厚みを 1 増やした
+ * ときの移動方向を書き込む（モデル座標・シェル厚みと同じ単位）。
+ *
+ * シェルが厚くなると空洞は内側（材料の外側法線の向き）へ縮む。平面の内部では
+ * 法線1本、壁と天井の角では法線の和（90°なら正確なマイター）になる。同じ平面の
+ * 三角形が何枚接しても1回だけ数える。
+ *
+ * 空洞面が無い場合は null。
+ */
+export function voidSurfaceDirections(
+  mesh: {
+    vertProperties: Float32Array
+    triVerts: Uint32Array
+    runIndex: Uint32Array
+    runOriginalID: Uint32Array
+  },
+  originalId: number,
+): Float32Array | null {
+  const { vertProperties, triVerts, runIndex, runOriginalID } = mesh
+  const vertCount = vertProperties.length / 3
+  const triCount = triVerts.length / 3
+  if (vertCount === 0 || triCount === 0) return null
+  const dirs = new Float32Array(vertCount * 3)
+  // 「頂点 × 面の向き」ごとに1回だけ加算する。
+  const seen = new Set<number>()
+  const bucketOf = new Map<string, number>()
+  let found = false
+  let run = 0
+  for (let t = 0; t < triCount; t++) {
+    // runIndex は triVerts の添字（三角形1つ = 3 要素）。
+    while (run + 1 < runIndex.length && runIndex[run + 1] <= t * 3) run++
+    if (runOriginalID[run] !== originalId) continue
+    const ia = triVerts[t * 3]
+    const ib = triVerts[t * 3 + 1]
+    const ic = triVerts[t * 3 + 2]
+    const a = ia * 3
+    const b = ib * 3
+    const c = ic * 3
+    const abX = vertProperties[b] - vertProperties[a]
+    const abY = vertProperties[b + 1] - vertProperties[a + 1]
+    const abZ = vertProperties[b + 2] - vertProperties[a + 2]
+    const acX = vertProperties[c] - vertProperties[a]
+    const acY = vertProperties[c + 1] - vertProperties[a + 1]
+    const acZ = vertProperties[c + 2] - vertProperties[a + 2]
+    const nX = abY * acZ - abZ * acY
+    const nY = abZ * acX - abX * acZ
+    const nZ = abX * acY - abY * acX
+    const len = Math.hypot(nX, nY, nZ)
+    if (len === 0) continue
+    // 天井・床（ほぼ水平な面）は鉛直方向へ、斜面の地形でも厚みの増分は鉛直。
+    // 内壁は水平方向へ動く。
+    let dX = 0
+    let dY = 0
+    let dZ = 0
+    let key: string
+    if (Math.abs(nY) > 0.5 * len) {
+      dY = nY > 0 ? 1 : -1
+      key = 'v'
+    } else {
+      const horizontal = Math.hypot(nX, nZ)
+      dX = nX / horizontal
+      dZ = nZ / horizontal
+      key = `h${Math.round(dX * 1000)},${Math.round(dZ * 1000)}`
+    }
+    let bucket = bucketOf.get(key)
+    if (bucket === undefined) {
+      bucket = bucketOf.size
+      bucketOf.set(key, bucket)
+    }
+    if (bucket >= MAX_SURFACE_BUCKETS) continue
+    found = true
+    for (const vertex of [ia, ib, ic]) {
+      const mark = vertex * MAX_SURFACE_BUCKETS + bucket
+      if (seen.has(mark)) continue
+      seen.add(mark)
+      dirs[vertex * 3] += dX
+      dirs[vertex * 3 + 1] += dY
+      dirs[vertex * 3 + 2] += dZ
+    }
+  }
+  return found ? dirs : null
+}
+
+/**
  * Create a Manifold for each RawMesh and return their boolean union.
  */
 export async function unionMeshes(meshes: RawMesh[]): Promise<Manifold> {

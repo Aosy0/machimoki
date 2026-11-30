@@ -26,13 +26,16 @@ import { detectSealedCavities } from './hollowCheck.js'
 import {
   createBox,
   createManifoldFromMesh,
+  createManifoldFromMeshWithId,
   createSlicePrism,
   createZipBuffer,
   exportMeshWithTriangleColorsTo3MF,
   exportMeshesToSTL,
   exportTo3MF,
   exportToSTL,
+  reserveVoidId,
   unionManifolds,
+  voidSurfaceDirections,
 } from './manifoldOps.js'
 import { assignTriangleColors } from './exportColors.js'
 import { MIN_FRAME_HEIGHT_MM, splitFrameAndBuildings } from './frameSplit.js'
@@ -632,15 +635,22 @@ interface PrintableGeometryBuild {
   warnings: string[]
   hollowing?: HollowingReport
   timings: Record<string, number>
+  /** 中空化した地形空洞の材質 ID（voidSurfaceDirections 用）。中空でなければ undefined。 */
+  voidId?: number
 }
 
 /** Manifold を所有権移譲なしで RawMesh 化する（複製する）。 */
-function rawMeshFromManifold(manifold: Manifold): RawMesh {
+function rawMeshFromManifold(manifold: Manifold, voidId?: number): RawMesh {
   const raw = manifold.getMesh()
-  return {
+  const mesh: RawMesh = {
     positions: new Float32Array(raw.vertProperties),
     indices: new Uint32Array(raw.triVerts),
   }
+  if (voidId !== undefined) {
+    const shellDirs = voidSurfaceDirections(raw, voidId)
+    if (shellDirs) mesh.shellDirs = shellDirs
+  }
+  return mesh
 }
 
 /**
@@ -660,12 +670,12 @@ export async function buildPrintableGeometryFromMeshes(
   try {
     const getMeshStart = performance.now()
     // 分割時は合体メッシュを分割前に取得済みなので、残るのは 2 パーツのメッシュ化。
-    const mesh = build.manifold ? rawMeshFromManifold(build.manifold) : build.mesh
+    const mesh = build.manifold ? rawMeshFromManifold(build.manifold, build.voidId) : build.mesh
     if (!mesh) throw new Error('プレビュー形状の生成に失敗しました')
     const split = build.split
       ? {
-          frame: rawMeshFromManifold(build.split.frame),
-          buildings: rawMeshFromManifold(build.split.buildings),
+          frame: rawMeshFromManifold(build.split.frame, build.voidId),
+          buildings: rawMeshFromManifold(build.split.buildings, build.voidId),
         }
       : undefined
     const getMesh = performance.now() - getMeshStart
@@ -968,6 +978,8 @@ async function buildPrintableGeometry(
   let transferred = false
   // 分割時のベース開口用。建物カッターのみの union（所有権はこの関数）。
   let buildingCutterUnion: Manifold | null = null
+  // 地形空洞の面を結果メッシュで識別するための材質 ID（プレビューの変形用）。
+  let voidId: number | undefined
   try {
     const hollowStart = performance.now()
     // 分割（splitAtGround）でも空洞メッシュを使うためスコープを外に持つ。
@@ -979,7 +991,8 @@ async function buildPrintableGeometry(
           '中空シェルを生成できませんでした: 地形厚みに対してシェル厚みが大きすぎます',
         )
       }
-      const cavity = await createManifoldFromMesh(cavityMesh)
+      voidId = await reserveVoidId()
+      const cavity = await createManifoldFromMeshWithId(cavityMesh, voidId)
       let cutterUnion: Manifold
       try {
         // 分割時は建物カッター単体も後で使うため、先に union しておく。
@@ -1069,7 +1082,7 @@ async function buildPrintableGeometry(
       if (captureMergedMesh) {
         const mergedStart = performance.now()
         // 分割前の合体メッシュ（プレビュー用）。分割自体は final を消費しない。
-        mesh = rawMeshFromManifold(final)
+        mesh = rawMeshFromManifold(final, voidId)
         timings.mergedMesh = performance.now() - mergedStart
       }
       const splitStart = performance.now()
@@ -1088,6 +1101,7 @@ async function buildPrintableGeometry(
         warnings,
         hollowing: hollowingReport,
         timings,
+        voidId,
       }
     }
 
@@ -1100,6 +1114,7 @@ async function buildPrintableGeometry(
       warnings,
       hollowing: hollowingReport,
       timings,
+      voidId,
     }
   } finally {
     // 失敗時は完成 Manifold も破棄する（成功時は所有権が呼び出し側へ移る）。

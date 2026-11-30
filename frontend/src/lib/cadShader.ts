@@ -115,6 +115,9 @@ void main()
  * ΔT だけ平行移動させるので、底面の頂点（bottomFlag=1）を world 上方向へ
  * 動かせば形状の再計算なしで毎フレーム追従できる。bottomDeform.x は分割表示の
  * 接地合わせ（パーツ全体）、bottomDeform.y は底面の増減分。
+ *
+ * shellDir と shellShift はシェル厚みのライブ変形用。中空の空洞面（内壁・天井）の
+ * 頂点にだけ移動方向が入っており、厚みの増減分だけ動かせば本体の再構築が要らない。
  */
 export const SECTION_CAD_VERTEX_SHADER = `
 in vec3 position3DHigh;
@@ -123,12 +126,14 @@ in vec3 normal;
 in vec4 color;
 in float sectionX;
 in float bottomFlag;
+in vec3 shellDir;
 in float batchId;
 
 uniform float sectionCutDir;
 uniform float sectionCutX;
 uniform vec3 bottomUp;
 uniform vec2 bottomDeform;
+uniform float shellShift;
 
 out vec3 v_positionEC;
 out vec4 v_color;
@@ -138,6 +143,7 @@ void main()
 {
     vec4 p = czm_computePosition();
     p.xyz += bottomUp * (bottomDeform.x + bottomDeform.y * bottomFlag);
+    p.xyz += shellDir * shellShift;
 
     v_positionEC = (czm_modelViewRelativeToEye * p).xyz;
     v_color = color;
