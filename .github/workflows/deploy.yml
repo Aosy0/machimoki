@@ -1,0 +1,54 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+      - name: ビルド
+        env:
+          VITE_CESIUM_ION_TOKEN: ${{ secrets.VITE_CESIUM_ION_TOKEN }}
+        run: |
+          if [ -z "$VITE_CESIUM_ION_TOKEN" ]; then
+            echo "::error::VITE_CESIUM_ION_TOKEN が未設定です（Settings > Secrets and variables > Actions）"
+            exit 1
+          fi
+          npm run build
+
+      - name: デプロイ
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run deploy -w worker
+
+      - name: 本番確認
+        run: |
+          set -euo pipefail
+          base=https://machimoki.aosy.f5.si
+          curl -fsS "$base/health" | grep -q '"status":"ok"'
+          asset=$(grep -oE 'assets/index-[^"]+\.js' frontend/dist/index.html | head -1)
+          test -n "$asset"
+          curl -fsS "$base/" | grep -q "$asset"
+          echo "本番確認OK: $asset"
