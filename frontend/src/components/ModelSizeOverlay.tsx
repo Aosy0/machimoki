@@ -198,18 +198,14 @@ export default function ModelSizeOverlay({
 }
 
 const panelStyle: React.CSSProperties = {
-  position: 'absolute',
-  bottom: 16,
-  left: 16,
   background: 'var(--surface)',
   backdropFilter: 'blur(8px)',
   WebkitBackdropFilter: 'blur(8px)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-panel)',
-  padding: '4px 12px 8px',
-  zIndex: 50,
+  padding: '4px 10px 8px',
   userSelect: 'none',
-  minWidth: 140,
+  minWidth: 132,
   pointerEvents: 'auto',
 }
 

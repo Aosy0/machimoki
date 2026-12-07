@@ -1462,11 +1462,11 @@ function App() {
           {isCompact && mapSheet === 'coords' && (
             <div
               data-testid="map2d-coord-sheet"
+              className="map-compact-sheet"
               style={{
                 position: 'absolute',
                 left: '8px',
                 right: '8px',
-                bottom: 'calc(104px + env(safe-area-inset-bottom))',
                 maxHeight: '52dvh',
                 overflowY: 'auto',
                 background: 'var(--surface-solid)',
@@ -1515,11 +1515,11 @@ function App() {
           {isCompact && mapSheet === 'legend' && (
             <div
               data-testid="coverage-legend-sheet"
+              className="map-compact-sheet"
               style={{
                 position: 'absolute',
                 left: '8px',
                 right: '8px',
-                bottom: 'calc(104px + env(safe-area-inset-bottom))',
                 maxHeight: '52dvh',
                 overflowY: 'auto',
                 background: 'var(--surface-solid)',
@@ -1835,17 +1835,7 @@ function App() {
               visible={isExporting && pipelineState.phase === 'idle'}
             />
             {isCompact && !settingsOpen && !engravingMode && (
-              <div
-                style={{
-                  position: 'absolute',
-                  right: 16,
-                  bottom: 'calc(56px + env(safe-area-inset-bottom))',
-                  zIndex: 40,
-                  display: 'flex',
-                  alignItems: 'stretch',
-                  gap: 8,
-                }}
-              >
+              <div className="preview-compact-actions">
                 <button
                   type="button"
                   ref={openSettingsButtonRef}

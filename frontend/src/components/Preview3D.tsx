@@ -567,10 +567,6 @@ function ContourDebugPanel({
       data-testid="contour-debug"
       data-overlay-zone="contour-debug"
       style={{
-        position: 'absolute',
-        top: '90px',
-        right: '16px',
-        zIndex: 30,
         background: 'var(--surface)',
         color: 'var(--text)',
         border: '1px solid var(--border-strong)',
@@ -580,6 +576,7 @@ function ContourDebugPanel({
         fontFamily: 'ui-monospace, "SF Mono", "Cascadia Mono", monospace',
         backdropFilter: 'blur(4px)',
         maxWidth: '380px',
+        pointerEvents: 'auto',
       }}
     >
       <div
@@ -5462,176 +5459,194 @@ export default function Preview3D({
           })}
         </svg>
       )}
-      {/* 刻印モード中はビュー操作・断面パネルを隠して専用UIに集中する。 */}
+      {/* 刻印モード中はビュー操作・断面パネルを隠して専用UIに集中する。
+          上部右は縦積みにして、折り返し時も断面パネル・DEVパネルと重ならないようにする。 */}
       {!engravingMode && (
         <div
-          data-testid="preview-view-controls"
-          data-overlay-zone="view-controls"
           style={{
             position: 'absolute',
             top: '16px',
             right: '16px',
             zIndex: 20,
             display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-            gap: '4px',
+            flexDirection: 'column',
+            alignItems: 'flex-end',
+            gap: '8px',
             maxWidth: 'calc(100% - 32px)',
+            pointerEvents: 'none',
           }}
         >
-          <select
-            data-testid="gsi-style-select-preview"
-            aria-label="地図スタイル"
-            value={gsiStyle}
-            disabled={mapStyleLocked}
-            title={mapStyleTitle}
-            onChange={(e) => {
-              const style = e.target.value as GsiTileStyle
-              setGsiStyle(style)
-              saveGsiStyle(style)
-            }}
+          <div
+            data-testid="preview-view-controls"
+            data-overlay-zone="view-controls"
             style={{
-              ...VIEW_CONTROL_STYLE,
-              color: mapStyleLocked ? 'var(--text-muted)' : 'var(--text)',
-              cursor: mapStyleLocked ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
+              alignItems: 'center',
+              gap: '4px',
+              maxWidth: '100%',
+              pointerEvents: 'auto',
             }}
           >
-            {GSI_TILE_STYLES.map((s) => (
-              <option key={s} value={s}>
-                {GSI_TILE_LABELS[s]}
-              </option>
-            ))}
-          </select>
-          <button
-            data-testid="projection-toggle"
-            onClick={toggleProjection}
-            aria-pressed={isOrthographic}
-            style={{
-              ...VIEW_CONTROL_STYLE,
-              minWidth: 52,
-              background: isOrthographic ? 'var(--border-strong)' : 'var(--surface)',
-            }}
-          >
-            {isOrthographic ? '透視' : '平行'}
-          </button>
-          {isCompact ? (
             <select
-              data-testid="view-preset-select"
-              aria-label="視点"
-              defaultValue="iso"
+              data-testid="gsi-style-select-preview"
+              aria-label="地図スタイル"
+              value={gsiStyle}
+              disabled={mapStyleLocked}
+              title={mapStyleTitle}
               onChange={(e) => {
-                const preset = VIEW_PRESETS.find(([id]) => id === e.target.value)
-                if (!preset) return
-                const [, , h, p, top] = preset
-                applyPresetView(h, p, { useTop: !!top })
+                const style = e.target.value as GsiTileStyle
+                setGsiStyle(style)
+                saveGsiStyle(style)
               }}
-              style={VIEW_CONTROL_STYLE}
+              style={{
+                ...VIEW_CONTROL_STYLE,
+                color: mapStyleLocked ? 'var(--text-muted)' : 'var(--text)',
+                cursor: mapStyleLocked ? 'not-allowed' : 'pointer',
+              }}
             >
-              {VIEW_PRESETS.map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
+              {GSI_TILE_STYLES.map((s) => (
+                <option key={s} value={s}>
+                  {GSI_TILE_LABELS[s]}
                 </option>
               ))}
             </select>
-          ) : (
-            VIEW_PRESETS.map(([id, label, h, p, top]) => (
-              <button
-                key={id}
-                data-testid={`view-preset-${id}`}
-                onClick={() => applyPresetView(h, p, { useTop: !!top })}
+            <button
+              data-testid="projection-toggle"
+              onClick={toggleProjection}
+              aria-pressed={isOrthographic}
+              style={{
+                ...VIEW_CONTROL_STYLE,
+                minWidth: 52,
+                background: isOrthographic ? 'var(--border-strong)' : 'var(--surface)',
+              }}
+            >
+              {isOrthographic ? '透視' : '平行'}
+            </button>
+            {isCompact ? (
+              <select
+                data-testid="view-preset-select"
+                aria-label="視点"
+                defaultValue="iso"
+                onChange={(e) => {
+                  const preset = VIEW_PRESETS.find(([id]) => id === e.target.value)
+                  if (!preset) return
+                  const [, , h, p, top] = preset
+                  applyPresetView(h, p, { useTop: !!top })
+                }}
                 style={VIEW_CONTROL_STYLE}
               >
-                {label}
-              </button>
-            ))
-          )}
-          <button
-            data-testid="reset-view"
-            onClick={resetView}
-            style={{
-              ...VIEW_CONTROL_STYLE,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <Icon name="reset" size={16} />
-            視点を戻す
-          </button>
-        </div>
-      )}
-      {/* 断面パネルは範囲選択があれば常に表示する（ONで正確な形状を生成）。 */}
-      {!engravingMode && selectionBounds && (
-        <div
-          data-testid="final-shape-section-panel"
-          data-overlay-zone="section-panel"
-          style={{
-            position: 'absolute',
-            top: '56px',
-            right: '16px',
-            zIndex: 20,
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-            gap: '4px',
-            maxWidth: 'calc(100% - 32px)',
-            // Cesium の canvas 上では半透明 + backdrop-filter の面が中の文字まで暗く合成されるため、
-            // このパネルだけは不透明にしてある（blur を戻すと操作列が読めなくなる）。
-            background: 'var(--surface-solid)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-panel)',
-            padding: '4px',
-          }}
-        >
-          <button
-            data-testid="final-shape-section-toggle"
-            onClick={toggleSection}
-            aria-pressed={sectionOn}
-            style={{
-              ...VIEW_CONTROL_STYLE,
-              minWidth: 72,
-              background: sectionOn ? 'var(--border-strong)' : 'transparent',
-              color: sectionOn ? 'var(--text)' : 'var(--text-dim)',
-            }}
-          >
-            断面表示
-          </button>
-          {sectionOn && (
-            <>
-              <input
-                data-testid="final-shape-section-position"
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={sectionT}
-                onChange={(e) => onSectionPositionChange(Number(e.target.value))}
-                style={{ width: '120px' }}
-                aria-label="断面位置"
-                aria-valuetext={`${Math.round(sectionT * 100)}%`}
-              />
+                {VIEW_PRESETS.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              VIEW_PRESETS.map(([id, label, h, p, top]) => (
+                <button
+                  key={id}
+                  data-testid={`view-preset-${id}`}
+                  onClick={() => applyPresetView(h, p, { useTop: !!top })}
+                  style={VIEW_CONTROL_STYLE}
+                >
+                  {label}
+                </button>
+              ))
+            )}
+            <button
+              data-testid="reset-view"
+              onClick={resetView}
+              aria-label={isCompact ? '視点を戻す' : undefined}
+              style={{
+                ...VIEW_CONTROL_STYLE,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Icon name="reset" size={16} />
+              {!isCompact && '視点を戻す'}
+            </button>
+          </div>
+          {/* 断面パネルは範囲選択があれば常に表示する（ONで正確な形状を生成）。 */}
+          {selectionBounds && (
+            <div
+              data-testid="final-shape-section-panel"
+              data-overlay-zone="section-panel"
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
+                alignItems: 'center',
+                gap: '4px',
+                maxWidth: '100%',
+                pointerEvents: 'auto',
+                // Cesium の canvas 上では半透明 + backdrop-filter の面が中の文字まで暗く合成されるため、
+                // このパネルだけは不透明にしてある（blur を戻すと操作列が読めなくなる）。
+                background: 'var(--surface-solid)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-panel)',
+                padding: '4px',
+              }}
+            >
               <button
-                data-testid="final-shape-section-flip"
-                onClick={onSectionFlip}
-                style={{ ...VIEW_CONTROL_STYLE, background: 'transparent' }}
-              >
-                反対側
-              </button>
-              <button
-                data-testid="final-shape-section-shading"
-                onClick={onSectionShadingToggle}
-                aria-pressed={sectionFlatShading}
+                data-testid="final-shape-section-toggle"
+                onClick={toggleSection}
+                aria-pressed={sectionOn}
                 style={{
                   ...VIEW_CONTROL_STYLE,
-                  background: sectionFlatShading ? 'var(--border-strong)' : 'transparent',
-                  color: sectionFlatShading ? 'var(--text)' : 'var(--text-dim)',
+                  minWidth: 72,
+                  background: sectionOn ? 'var(--border-strong)' : 'transparent',
+                  color: sectionOn ? 'var(--text)' : 'var(--text-dim)',
                 }}
               >
-                {sectionFlatShading ? 'フラット' : '影あり'}
+                断面表示
               </button>
-            </>
+              {sectionOn && (
+                <>
+                  <input
+                    data-testid="final-shape-section-position"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={sectionT}
+                    onChange={(e) => onSectionPositionChange(Number(e.target.value))}
+                    style={{ width: '120px' }}
+                    aria-label="断面位置"
+                    aria-valuetext={`${Math.round(sectionT * 100)}%`}
+                  />
+                  <button
+                    data-testid="final-shape-section-flip"
+                    onClick={onSectionFlip}
+                    style={{ ...VIEW_CONTROL_STYLE, background: 'transparent' }}
+                  >
+                    反対側
+                  </button>
+                  <button
+                    data-testid="final-shape-section-shading"
+                    onClick={onSectionShadingToggle}
+                    aria-pressed={sectionFlatShading}
+                    style={{
+                      ...VIEW_CONTROL_STYLE,
+                      background: sectionFlatShading ? 'var(--border-strong)' : 'transparent',
+                      color: sectionFlatShading ? 'var(--text)' : 'var(--text-dim)',
+                    }}
+                  >
+                    {sectionFlatShading ? 'フラット' : '影あり'}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {isDevMode && !isCompact && (
+            <ContourDebugPanel
+              info={contourDebug}
+              collapsed={contourDebugCollapsed}
+              onToggle={() => setContourDebugCollapsed((v) => !v)}
+            />
           )}
         </div>
       )}
@@ -5658,150 +5673,6 @@ export default function Preview3D({
           {`地形: ${debugInfo.isFallback ? 'フォールバック(平坦)' : '正常'} | minZ ${debugInfo.minTopHeight.toFixed(2)}m | ばらつき ${debugInfo.variance.toFixed(4)} | 建物最下 ${debugInfo.buildingMinY?.toFixed(2) ?? '--'}m | 補正 ${debugInfo.delta?.toFixed(2) ?? '0'}m | ${debugInfo.terrainPrimitive ? '表示中' : '非表示'}`}
         </div>
       )}
-      {isDevMode && !isCompact && (
-        <ContourDebugPanel
-          info={contourDebug}
-          collapsed={contourDebugCollapsed}
-          onToggle={() => setContourDebugCollapsed((v) => !v)}
-        />
-      )}
-      {coverageWarning && (
-        <div
-          data-testid="coverage-warning"
-          data-overlay-zone="coverage-warning"
-          style={{
-            position: 'absolute',
-            top: '56px',
-            left: '16px',
-            zIndex: 20,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            background: 'var(--surface-solid)',
-            color: 'var(--warn)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-panel)',
-            padding: '8px 12px',
-            fontSize: '12px',
-            fontWeight: 500,
-            maxWidth: '420px',
-          }}
-        >
-          <Icon name="warning" size={16} />
-          <span style={{ flex: 1, minWidth: 0 }}>{coverageWarning}</span>
-          {canDowngradeBuildings && selectionBounds && (
-            <button
-              data-testid="coverage-warning-hide-buildings"
-              onClick={() => {
-                // サイドパネルの建物トグルをOFFへ（タイルセットは保持したまま非表示にする）
-                onBuildingsVisibleChange?.(false)
-                setCanDowngradeBuildings(false)
-                setCanForceBuildings(true)
-                setCoverageWarning('建物を非表示にしました')
-              }}
-              style={WARNING_ACTION_STYLE}
-            >
-              地形のみ表示
-            </button>
-          )}
-          {canForceBuildings &&
-            selectionBounds &&
-            (!buildingsVisible ||
-              !forceBuildingsBounds ||
-              !sameBounds(forceBuildingsBounds, selectionBounds)) && (
-              <button
-                data-testid="coverage-warning-show-buildings"
-                onClick={() => {
-                  onBuildingsVisibleChange?.(true)
-                  if (tilesetsRef.current.length === 0) {
-                    setForceBuildingsBounds(selectionBounds)
-                  }
-                  // 復帰後は非表示を知らせるバナーと切替ボタンを片付ける
-                  setCoverageWarning(null)
-                  setCanForceBuildings(false)
-                  setCanDowngradeBuildings(false)
-                }}
-                style={WARNING_ACTION_STYLE}
-              >
-                建物を表示
-              </button>
-            )}
-          <button
-            data-testid="coverage-warning-close"
-            onClick={() => setCoverageWarning(null)}
-            aria-label="警告を閉じる"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 32,
-              height: 32,
-              background: 'transparent',
-              border: '1px solid transparent',
-              color: 'var(--warn)',
-              borderRadius: 'var(--radius-control)',
-              cursor: 'pointer',
-              padding: 0,
-              flexShrink: 0,
-            }}
-          >
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-      )}
-      {selectionBounds && (
-        <div
-          data-overlay-zone="selection-info"
-          style={{
-            position: 'absolute',
-            top: isCompact ? 'auto' : '16px',
-            bottom: isCompact ? 'calc(124px + env(safe-area-inset-bottom))' : undefined,
-            left: '16px',
-            right: isCompact ? '16px' : undefined,
-            zIndex: 10,
-            pointerEvents: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '8px',
-            background: 'var(--surface)',
-            color: 'var(--text-dim)',
-            padding: '8px 12px',
-            borderRadius: 'var(--radius-control)',
-            fontSize: '12px',
-            backdropFilter: 'blur(4px)',
-            maxWidth: 'calc(100% - 32px)',
-          }}
-        >
-          <span>
-            {hasCoarsePointer
-              ? '建物をタップで除外'
-              : '建物にカーソルを合わせてクリックで除外 / Ctrl+Zで取り消し'}
-            {excludedCount > 0 && `（除外済み ${excludedCount}件）`}
-          </span>
-          {hasCoarsePointer && (
-            <button
-              type="button"
-              data-testid="undo-exclusion"
-              onClick={undoLastExclusion}
-              style={{
-                pointerEvents: 'auto',
-                minHeight: 44,
-                padding: '0 12px',
-                borderRadius: 'var(--radius-control)',
-                border: '1px solid var(--border-strong)',
-                background: 'var(--border)',
-                color: 'var(--text)',
-                fontSize: 12,
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              元に戻す
-            </button>
-          )}
-        </div>
-      )}
       {selectionBounds && (
         <BuildingListPanel
           items={buildingItems}
@@ -5814,11 +5685,180 @@ export default function Preview3D({
           onHoverItem={highlightBuildingById}
         />
       )}
-      <ModelSizeOverlay
-        selectionBounds={selectionBounds}
-        scale={scale}
-        onScaleChange={onScaleChange ?? (() => {})}
-      />
+      {/* 下部左（警告・操作ヒント・W/D）は縦積みにして互いに重ならないようにする。 */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: isCompact ? 'calc(16px + env(safe-area-inset-bottom))' : '16px',
+          left: '16px',
+          zIndex: 50,
+          width: 'min(420px, calc(100% - 32px))',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+          gap: '8px',
+          pointerEvents: 'none',
+        }}
+      >
+        {coverageWarning && (
+          <div
+            data-testid="coverage-warning"
+            data-overlay-zone="coverage-warning"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+              background: 'var(--surface-solid)',
+              color: 'var(--warn)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-panel)',
+              padding: '8px 12px',
+              fontSize: '12px',
+              fontWeight: 500,
+              maxWidth: '100%',
+              pointerEvents: 'auto',
+            }}
+          >
+            <Icon name="warning" size={16} />
+            <span style={{ flex: 1, minWidth: 0 }}>{coverageWarning}</span>
+            {canDowngradeBuildings && selectionBounds && (
+              <button
+                data-testid="coverage-warning-hide-buildings"
+                onClick={() => {
+                  // サイドパネルの建物トグルをOFFへ（タイルセットは保持したまま非表示にする）
+                  onBuildingsVisibleChange?.(false)
+                  setCanDowngradeBuildings(false)
+                  setCanForceBuildings(true)
+                  setCoverageWarning('建物を非表示にしました')
+                }}
+                style={WARNING_ACTION_STYLE}
+              >
+                地形のみ表示
+              </button>
+            )}
+            {canForceBuildings &&
+              selectionBounds &&
+              (!buildingsVisible ||
+                !forceBuildingsBounds ||
+                !sameBounds(forceBuildingsBounds, selectionBounds)) && (
+                <button
+                  data-testid="coverage-warning-show-buildings"
+                  onClick={() => {
+                    onBuildingsVisibleChange?.(true)
+                    if (tilesetsRef.current.length === 0) {
+                      setForceBuildingsBounds(selectionBounds)
+                    }
+                    // 復帰後は非表示を知らせるバナーと切替ボタンを片付ける
+                    setCoverageWarning(null)
+                    setCanForceBuildings(false)
+                    setCanDowngradeBuildings(false)
+                  }}
+                  style={WARNING_ACTION_STYLE}
+                >
+                  建物を表示
+                </button>
+              )}
+            <button
+              data-testid="coverage-warning-close"
+              onClick={() => setCoverageWarning(null)}
+              aria-label="警告を閉じる"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 32,
+                height: 32,
+                background: 'transparent',
+                border: '1px solid transparent',
+                color: 'var(--warn)',
+                borderRadius: 'var(--radius-control)',
+                cursor: 'pointer',
+                padding: 0,
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        )}
+        {finalShapeOn && finalShapeWarnings.length > 0 && (
+          <div
+            data-testid="final-shape-warnings"
+            data-overlay-zone="final-shape-warnings"
+            style={{
+              background: 'var(--surface)',
+              color: 'var(--warn)',
+              fontSize: '12px',
+              lineHeight: 1.5,
+              padding: '8px 12px',
+              borderRadius: 'var(--radius-panel)',
+              backdropFilter: 'blur(4px)',
+              border: '1px solid var(--border)',
+              pointerEvents: 'none',
+              maxWidth: '100%',
+            }}
+          >
+            {finalShapeWarnings.map((w, i) => (
+              <div key={i}>{w}</div>
+            ))}
+          </div>
+        )}
+        {selectionBounds && (
+          <div
+            data-overlay-zone="selection-info"
+            style={{
+              pointerEvents: 'none',
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+              background: 'var(--surface)',
+              color: 'var(--text-dim)',
+              padding: '8px 12px',
+              borderRadius: 'var(--radius-control)',
+              fontSize: '12px',
+              backdropFilter: 'blur(4px)',
+              maxWidth: '100%',
+            }}
+          >
+            <span>
+              {hasCoarsePointer
+                ? 'タップで建物を除外'
+                : isDevMode
+                  ? '建物にカーソルを合わせてクリックで除外 / Ctrl+Zで取り消し'
+                  : 'クリックで建物を除外'}
+              {excludedCount > 0 && `（除外済み ${excludedCount}件）`}
+            </span>
+            {hasCoarsePointer && excludedCount > 0 && (
+              <button
+                type="button"
+                data-testid="undo-exclusion"
+                onClick={undoLastExclusion}
+                style={{
+                  pointerEvents: 'auto',
+                  minHeight: 44,
+                  padding: '0 12px',
+                  borderRadius: 'var(--radius-control)',
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--border)',
+                  color: 'var(--text)',
+                  fontSize: 12,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                元に戻す
+              </button>
+            )}
+          </div>
+        )}
+        <ModelSizeOverlay
+          selectionBounds={selectionBounds}
+          scale={scale}
+          onScaleChange={onScaleChange ?? (() => {})}
+        />
+      </div>
       {devHoveredBuilding && (
         <div
           ref={devCardRef}
@@ -5873,7 +5913,7 @@ export default function Preview3D({
         data-overlay-zone="attribution"
         style={{
           position: 'absolute',
-          bottom: '24px',
+          bottom: isCompact ? 'calc(8px + env(safe-area-inset-bottom))' : '24px',
           right: '4px',
           fontSize: '12px',
           color: 'var(--text-dim)',
@@ -5882,37 +5922,13 @@ export default function Preview3D({
           borderRadius: 'var(--radius-control)',
           zIndex: 90,
           pointerEvents: 'none',
-          whiteSpace: 'nowrap',
+          textAlign: 'right',
+          whiteSpace: isCompact ? 'normal' : 'nowrap',
+          maxWidth: isCompact ? 'calc(100vw - 164px)' : undefined,
         }}
       >
         {GSI_ATTRIBUTION} / © PLATEAU / © Cesium
       </div>
-      {finalShapeOn && finalShapeWarnings.length > 0 && (
-        <div
-          data-testid="final-shape-warnings"
-          data-overlay-zone="final-shape-warnings"
-          style={{
-            position: 'absolute',
-            bottom: '16px',
-            left: '16px',
-            zIndex: 20,
-            background: 'var(--surface)',
-            color: 'var(--warn)',
-            fontSize: '12px',
-            lineHeight: 1.5,
-            padding: '8px 12px',
-            borderRadius: 'var(--radius-panel)',
-            backdropFilter: 'blur(4px)',
-            border: '1px solid var(--border)',
-            pointerEvents: 'none',
-            maxWidth: '360px',
-          }}
-        >
-          {finalShapeWarnings.map((w, i) => (
-            <div key={i}>{w}</div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }

@@ -179,7 +179,10 @@ export default function MapSelectionInfoOverlay({
         // スマホでは検索ボックスの下へ逃がす（検索ボックスは地図上部に重なる）。
         const padTop = isCompact ? 72 : pad
         const gap = 12
-        const maxX = Math.max(pad, container.clientWidth - element.offsetWidth - pad)
+        // PC の地図は右側に凡例（上）と座標パネル（下）を固定表示する。
+        // 選択パネルがその下へ潜らないよう、右レール分（16 + 240 + 12）を空ける。
+        const reservedRight = isCompact ? pad : 268
+        const maxX = Math.max(pad, container.clientWidth - element.offsetWidth - reservedRight)
         const maxY = Math.max(pad, container.clientHeight - element.offsetHeight - pad)
         const x = Math.min(Math.max(nw.x, pad), maxX)
         const y = Math.min(Math.max(nw.y - gap - element.offsetHeight, padTop), maxY)
