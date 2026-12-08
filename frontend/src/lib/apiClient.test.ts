@@ -35,6 +35,32 @@ describe('sendFeedback', () => {
     expect(JSON.parse(String(init.body))).toEqual(input)
   })
 
+  it('画像があるとmultipartで送る', async () => {
+    const fetchMock = mockFetch(
+      () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    )
+    const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'shot.png', {
+      type: 'image/png',
+    })
+
+    await sendFeedback({ ...input, email: 'user@example.com', website: '' }, [image])
+
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect(init.headers).toBeUndefined()
+    const form = init.body as FormData
+    expect(form.get('message')).toBe('要望です。')
+    expect(form.get('email')).toBe('user@example.com')
+    expect(form.get('website')).toBeNull()
+    expect(form.get('context')).toBe(JSON.stringify(input.context))
+    const sent = form.get('images') as File
+    expect(sent.name).toBe('shot.png')
+    expect(sent.type).toBe('image/png')
+  })
+
   it('サーバーが返したerrorをそのままthrowする', async () => {
     mockFetch(
       () =>

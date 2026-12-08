@@ -279,9 +279,12 @@ FEEDBACK_ENDPOINT=https://example.com/feedback
 Worker の 8787 番へプロキシします）。`frontend/dist` が無い場合は、先に
 `npm run build -w frontend` を実行してください。
 
+- 画像は3枚まで（1枚4MB・合計10MB、PNG / JPEG / WebP / GIF）。Discord には添付ファイルとして、
+  それ以外の送信先には base64 の `images` として送ります。
 - Discord の Webhook URL を指定すると、`embeds` 形式（本文・メール・URL・ブラウザ情報）で送信します。
 - それ以外の URL には次の JSON を `POST` します。
   `{ "message": "...", "email": "...", "context": { "url": "...", "userAgent": "...", "viewport": "...", "mode": "map" }, "receivedAt": "..." }`
+  画像があるときは `"images": [{ "filename": "feedback-1.png", "contentType": "image/png", "data": "<base64>" }]` が加わります。
 - 転送先で認証ヘッダーが必要な場合は、`FEEDBACK_HEADERS` に JSON オブジェクトを設定します
   （例: `{"Authorization":"Bearer ..."}`）。`npx wrangler secret put FEEDBACK_HEADERS`
 - `FEEDBACK_ENDPOINT` が未設定のとき、`/api/feedback` は `503` を返します。

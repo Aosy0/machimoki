@@ -48,6 +48,30 @@ function validBody(overrides: Record<string, unknown> = {}) {
   }
 }
 
+function pngBytes(): Uint8Array {
+  return new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+function imageFile(name = 'shot.png', bytes: Uint8Array = pngBytes()): File {
+  return new File([bytes], name, { type: 'image/png' })
+}
+
+function multipartBody(
+  overrides: { message?: string; email?: string; website?: string; images?: File[] } = {},
+): FormData {
+  const form = new FormData()
+  form.set('message', overrides.message ?? '画像付きのフィードバックです。')
+  form.set('email', overrides.email ?? 'user@example.com')
+  if (overrides.website) form.set('website', overrides.website)
+  form.set('context', JSON.stringify({ url: 'https://machimoki.aosy.f5.si/', mode: 'map' }))
+  for (const image of overrides.images ?? []) form.append('images', image)
+  return form
+}
+
+function postMultipart(form: FormData, env: Env): Promise<Response> {
+  return app.request('/api/feedback', { method: 'POST', body: form }, env)
+}
+
 function mockFetch(handler?: (url: string, init: RequestInit) => Response | Promise<Response>) {
   const mock = vi.fn(async (url: unknown, init?: unknown) => {
     if (!handler) return new Response(null, { status: 204 })
@@ -194,5 +218,138 @@ describe('POST /api/feedback', () => {
     }
     const res = await postFeedback(validBody(), env)
     expect(res.status).toBe(429)
+  })
+
+  it('multipartのテキストだけでも転送できる', async () => {
+    const fetchMock = mockFetch()
+    const res = await postMultipart(
+      multipartBody(),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(200)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json')
+    const payload = JSON.parse(String(init.body))
+    expect(payload.message).toBe('画像付きのフィードバックです。')
+    expect(payload.images).toBeUndefined()
+  })
+
+  it('Discordには画像をmultipartで送る', async () => {
+    const fetchMock = mockFetch()
+    const res = await postMultipart(
+      multipartBody({ images: [imageFile()] }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://discord.com/api/webhooks/123/token' }),
+    )
+
+    expect(res.status).toBe(200)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    const headers = init.headers as Record<string, string>
+    expect(headers['Content-Type']).toBeUndefined()
+
+    const form = init.body as FormData
+    const payload = JSON.parse(String(form.get('payload_json')))
+    expect(payload.embeds[0].description).toBe('画像付きのフィードバックです。')
+    const file = form.get('files[0]') as File
+    expect(file.name).toBe('feedback-1.png')
+    expect(file.type).toBe('image/png')
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(pngBytes())
+  })
+
+  it('汎用エンドポイントには画像をbase64で送る', async () => {
+    const fetchMock = mockFetch()
+    const res = await postMultipart(
+      multipartBody({ images: [imageFile()] }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(200)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    const payload = JSON.parse(String(init.body))
+    expect(payload.images).toEqual([
+      {
+        filename: 'feedback-1.png',
+        contentType: 'image/png',
+        data: btoa(String.fromCharCode(...pngBytes())),
+      },
+    ])
+  })
+
+  it('画像が4枚以上なら400を返す', async () => {
+    const fetchMock = mockFetch()
+    const images = [0, 1, 2, 3].map((index) => imageFile('shot-' + index + '.png'))
+    const res = await postMultipart(
+      multipartBody({ images }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('画像でないファイルは400を返す', async () => {
+    const fetchMock = mockFetch()
+    const res = await postMultipart(
+      multipartBody({
+        images: [new File([new Uint8Array([1, 2, 3])], 'fake.png', { type: 'image/png' })],
+      }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('4MBを超える画像は400を返す', async () => {
+    const fetchMock = mockFetch()
+    const res = await postMultipart(
+      multipartBody({
+        images: [
+          new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' }),
+        ],
+      }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('画像の合計が10MBを超えたら400を返す', async () => {
+    const fetchMock = mockFetch()
+    const size = 3.5 * 1024 * 1024
+    const images = [0, 1, 2].map((index) => {
+      const bytes = new Uint8Array(size)
+      bytes.set(pngBytes())
+      return imageFile('large-' + index + '.png', bytes)
+    })
+    const res = await postMultipart(
+      multipartBody({ images }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('multipartのhoneypotが埋まっていれば転送しない', async () => {
+    const fetchMock = mockFetch()
+    const res = await postMultipart(
+      multipartBody({ website: 'https://spam.example' }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(200)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('JSON/multipart以外のContent-Typeは415を返す', async () => {
+    const res = await app.request(
+      '/api/feedback',
+      { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hello' },
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(415)
   })
 })

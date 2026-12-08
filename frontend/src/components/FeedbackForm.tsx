@@ -1,9 +1,31 @@
-import type { FormEvent } from 'react'
-import { useState } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
+import { useRef, useState } from 'react'
 import { sendFeedback } from '../lib/apiClient'
 
 const MAX_MESSAGE_LENGTH = 2000
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const MAX_IMAGES = 3
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+const MAX_IMAGES_TOTAL_BYTES = 10 * 1024 * 1024
+const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+
+function formatFileSize(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function validateImages(files: File[]): string | null {
+  if (files.length > MAX_IMAGES) return `画像は${MAX_IMAGES}枚までです。`
+  let totalBytes = 0
+  for (const file of files) {
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      return 'PNG / JPEG / WebP / GIF の画像を選んでください。'
+    }
+    if (file.size > MAX_IMAGE_BYTES) return '画像は1枚4MBまでです。'
+    totalBytes += file.size
+    if (totalBytes > MAX_IMAGES_TOTAL_BYTES) return '画像の合計は10MBまでです。'
+  }
+  return null
+}
 
 type SendStatus = 'idle' | 'sending' | 'sent'
 
@@ -43,6 +65,29 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
   const [status, setStatus] = useState<SendStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const [edited, setEdited] = useState(false)
+  const [images, setImages] = useState<File[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleImagesChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (files.length === 0) return
+    const validationError = validateImages(files)
+    if (validationError) {
+      setError(validationError)
+      return
+    }
+    setImages(files)
+    setError(null)
+    setEdited(true)
+  }
+
+  const clearImages = () => {
+    setImages([])
+    setError(null)
+    setEdited(true)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -62,18 +107,23 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
     setStatus('sending')
     setEdited(false)
     try {
-      await sendFeedback({
-        message: trimmed,
-        email: email.trim() || undefined,
-        website: website || undefined,
-        context: {
-          url: window.location.href,
-          userAgent: navigator.userAgent,
-          viewport: `${window.innerWidth}x${window.innerHeight}`,
-          mode,
+      await sendFeedback(
+        {
+          message: trimmed,
+          email: email.trim() || undefined,
+          website: website || undefined,
+          context: {
+            url: window.location.href,
+            userAgent: navigator.userAgent,
+            viewport: `${window.innerWidth}x${window.innerHeight}`,
+            mode,
+          },
         },
-      })
+        images,
+      )
       setMessage('')
+      setImages([])
+      if (fileInputRef.current) fileInputRef.current.value = ''
       setEmail('')
       setWebsite('')
       setStatus('sent')
@@ -92,7 +142,7 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
       <h3 style={titleStyle}>フィードバック</h3>
       <form onSubmit={handleSubmit} noValidate data-testid="feedback-form">
         <p style={{ margin: '0 0 8px', color: 'var(--text-dim)' }}>
-          不具合や要望があれば教えてください。内容はこのサイトのサーバーに保存されず、開発者に届きます。
+          不具合や要望があれば教えてください。内容と画像はこのサイトのサーバーに保存されず、開発者に届きます。
         </p>
 
         <div
@@ -125,6 +175,7 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
             setError(null)
           }}
           maxLength={MAX_MESSAGE_LENGTH}
+          disabled={status === 'sending'}
           rows={4}
           style={{ ...inputStyle, minHeight: '72px', resize: 'vertical', fontFamily: 'inherit' }}
         />
@@ -148,6 +199,7 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
           data-testid="feedback-email"
           type="email"
           value={email}
+          disabled={status === 'sending'}
           onChange={(event) => {
             setEmail(event.target.value)
             setEdited(true)
@@ -156,6 +208,52 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
           placeholder="返信が必要な場合のみ"
           style={inputStyle}
         />
+
+        <label htmlFor="feedback-images" style={{ ...labelStyle, marginTop: '8px' }}>
+          画像（任意）
+        </label>
+        <input
+          ref={fileInputRef}
+          id="feedback-images"
+          data-testid="feedback-images"
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          disabled={status === 'sending'}
+          onChange={handleImagesChange}
+          style={{ display: 'block', width: '100%', fontSize: '12px', color: 'var(--text-dim)' }}
+        />
+        <p style={{ margin: '4px 0 0', fontSize: '11px', color: 'var(--text-muted)' }}>
+          PNG / JPEG / WebP / GIF、3枚まで（1枚4MB・合計10MBまで）
+        </p>
+        {images.length > 0 ? (
+          <div style={{ marginTop: '6px', fontSize: '12px', color: 'var(--text-dim)' }}>
+            <ul style={{ margin: 0, paddingLeft: '16px' }}>
+              {images.map((file) => (
+                <li key={`${file.name}-${file.lastModified}`}>
+                  {file.name}（{formatFileSize(file.size)}）
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={clearImages}
+              disabled={status === 'sending'}
+              style={{
+                marginTop: '4px',
+                padding: 0,
+                border: 'none',
+                background: 'none',
+                color: 'var(--accent)',
+                fontSize: '12px',
+                textDecoration: 'underline',
+                cursor: 'pointer',
+              }}
+            >
+              選択を解除
+            </button>
+          </div>
+        ) : null}
 
         <div
           style={{

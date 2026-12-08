@@ -27,6 +27,30 @@ test('ヘルプからフィードバックを送信できる', async ({ page }) 
   })
 })
 
+test('画像を添付するとmultipartで送る', async ({ page }) => {
+  let contentType = ''
+  let body: Buffer | null = null
+  await page.route('**/api/feedback', async (route) => {
+    contentType = route.request().headers()['content-type'] ?? ''
+    body = route.request().postDataBuffer()
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
+  })
+
+  await page.getByTestId('help-trigger').click()
+  await page.getByTestId('feedback-message').fill('スクリーンショットです。')
+  await page.getByTestId('feedback-images').setInputFiles({
+    name: 'shot.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  })
+  await page.getByTestId('feedback-submit').click()
+
+  await expect(page.getByText('送信しました。ありがとうございます。')).toBeVisible()
+  expect(contentType).toContain('multipart/form-data')
+  expect(body?.toString('utf8')).toContain('スクリーンショットです。')
+  expect(body?.toString('utf8')).toContain('shot.png')
+})
+
 test('送信に失敗したら入力内容を残してエラーを出す', async ({ page }) => {
   await page.route('**/api/feedback', async (route) => {
     await route.fulfill({

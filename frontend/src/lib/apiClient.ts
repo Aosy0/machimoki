@@ -57,14 +57,24 @@ export async function validateModel(file: File): Promise<ValidationResult> {
 }
 
 /** ヘルプ内のフィードバックを送る。送信先は Worker 側の設定で決まる。 */
-export async function sendFeedback(input: FeedbackInput): Promise<void> {
+export async function sendFeedback(input: FeedbackInput, images: File[] = []): Promise<void> {
   let res: Response
   try {
-    res = await fetch('/api/feedback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    })
+    if (images.length > 0) {
+      const form = new FormData()
+      form.append('message', input.message)
+      if (input.email) form.append('email', input.email)
+      if (input.website) form.append('website', input.website)
+      form.append('context', JSON.stringify(input.context))
+      for (const image of images) form.append('images', image)
+      res = await fetch('/api/feedback', { method: 'POST', body: form })
+    } else {
+      res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+    }
   } catch {
     throw new Error('通信に失敗しました。時間をおいて再試行してください。')
   }

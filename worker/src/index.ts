@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 import { cors } from 'hono/cors'
 
 const app = new Hono<{ Bindings: Env }>()
@@ -192,11 +193,16 @@ app.post('/api/validate', async (c) => {
   return fetch(originUrl(c.env.ORIGIN_URL, '/api/validate'), c.req.raw)
 })
 
-const FEEDBACK_MAX_BODY_BYTES = 16 * 1024
+const FEEDBACK_MAX_JSON_BYTES = 16 * 1024
+const FEEDBACK_MAX_MULTIPART_BYTES = 13 * 1024 * 1024
 const FEEDBACK_MAX_MESSAGE_LENGTH = 2000
 const FEEDBACK_MAX_EMAIL_LENGTH = 254
+const FEEDBACK_MAX_IMAGES = 3
+const FEEDBACK_MAX_IMAGE_BYTES = 4 * 1024 * 1024
+const FEEDBACK_MAX_IMAGES_TOTAL_BYTES = 10 * 1024 * 1024
 const FEEDBACK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const FEEDBACK_TIMEOUT_MS = 5000
+const FEEDBACK_IMAGE_TIMEOUT_MS = 20000
 
 interface FeedbackContext {
   url?: string
@@ -212,15 +218,228 @@ interface FeedbackPayload {
   receivedAt: string
 }
 
+type FeedbackImageType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+interface FeedbackImage {
+  filename: string
+  contentType: FeedbackImageType
+  bytes: Uint8Array<ArrayBuffer>
+}
+
+interface FeedbackFields {
+  message: string
+  email: string
+  website: string
+  rawContext: unknown
+  images: FeedbackImage[]
+}
+
+type ParsedFeedback =
+  | { ok: true; fields: FeedbackFields }
+  | { ok: false; error: string; status: 400 | 413 | 415 }
+
 function optionalText(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string') return undefined
   const text = value.trim()
   return text.length > 0 ? text.slice(0, maxLength) : undefined
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function detectImageType(bytes: Uint8Array): FeedbackImageType | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png'
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return 'image/gif'
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp'
+  }
+  return null
+}
+
+function feedbackImageExtension(type: FeedbackImageType): string {
+  if (type === 'image/png') return '.png'
+  if (type === 'image/jpeg') return '.jpg'
+  if (type === 'image/gif') return '.gif'
+  return '.webp'
+}
+
+async function readFeedbackImages(
+  files: File[],
+): Promise<{ images: FeedbackImage[] } | { error: string }> {
+  if (files.length > FEEDBACK_MAX_IMAGES) {
+    return { error: `画像は${FEEDBACK_MAX_IMAGES}枚までです。` }
+  }
+  let totalBytes = 0
+  const images: FeedbackImage[] = []
+  for (const file of files) {
+    if (file.size === 0) return { error: '空の画像ファイルがあります。' }
+    if (file.size > FEEDBACK_MAX_IMAGE_BYTES) {
+      return {
+        error: `画像は1枚${FEEDBACK_MAX_IMAGE_BYTES / (1024 * 1024)}MBまでです。`,
+      }
+    }
+    totalBytes += file.size
+    if (totalBytes > FEEDBACK_MAX_IMAGES_TOTAL_BYTES) {
+      return {
+        error: `画像の合計は${FEEDBACK_MAX_IMAGES_TOTAL_BYTES / (1024 * 1024)}MBまでです。`,
+      }
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const contentType = detectImageType(bytes)
+    if (!contentType) {
+      return { error: 'PNG / JPEG / WebP / GIF の画像を選んでください。' }
+    }
+    images.push({
+      filename: `feedback-${images.length + 1}${feedbackImageExtension(contentType)}`,
+      contentType,
+      bytes,
+    })
+  }
+  return { images }
+}
+
+function parseFeedbackContext(value: unknown): FeedbackContext {
+  const raw =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {}
+  return {
+    url: optionalText(raw.url, 2048),
+    userAgent: optionalText(raw.userAgent, 512),
+    viewport: optionalText(raw.viewport, 32),
+    mode: raw.mode === 'map' || raw.mode === 'preview' ? raw.mode : undefined,
+  }
+}
+
+/** multipart の context フィールド（JSON文字列）を読む。壊れていれば空扱い。 */
+function parseContextField(raw: string): unknown {
+  if (!raw) return {}
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * リクエストを JSON / multipart のどちらでも受け取る。
+ * 画像は multipart の images フィールドだけで受け付ける。
+ */
+async function parseFeedbackRequest(c: Context<{ Bindings: Env }>): Promise<ParsedFeedback> {
+  const contentType = c.req.header('content-type') ?? ''
+  // ponytail: Content-Length があれば読む前に弾く。chunked の巨大ボディは
+  // プラットフォームの上限まで読むが、レート制限（5回/分）で足りる。
+  // 必要になったらストリームで上限打ち切りにする。
+  if (contentType.startsWith('multipart/form-data')) {
+    const declaredLength = Number(c.req.header('content-length') ?? '0')
+    if (Number.isFinite(declaredLength) && declaredLength > FEEDBACK_MAX_MULTIPART_BYTES) {
+      return { ok: false, error: '送信内容が大きすぎます。', status: 413 }
+    }
+    let form: FormData
+    try {
+      form = await c.req.raw.formData()
+    } catch {
+      return { ok: false, error: '送信内容を読み取れませんでした。', status: 400 }
+    }
+    const field = (name: string): string => {
+      const value = form.get(name)
+      return typeof value === 'string' ? value : ''
+    }
+    const files = form.getAll('images').filter((value): value is File => value instanceof File)
+    const imageResult = await readFeedbackImages(files)
+    if ('error' in imageResult) {
+      return { ok: false, error: imageResult.error, status: 400 }
+    }
+    return {
+      ok: true,
+      fields: {
+        message: field('message').trim(),
+        email: field('email').trim(),
+        website: field('website').trim(),
+        rawContext: parseContextField(field('context')),
+        images: imageResult.images,
+      },
+    }
+  }
+
+  if (contentType.includes('application/json')) {
+    const declaredLength = Number(c.req.header('content-length') ?? '0')
+    if (Number.isFinite(declaredLength) && declaredLength > FEEDBACK_MAX_JSON_BYTES) {
+      return { ok: false, error: '送信内容が大きすぎます。', status: 413 }
+    }
+    const raw = await c.req.text()
+    if (new TextEncoder().encode(raw).byteLength > FEEDBACK_MAX_JSON_BYTES) {
+      return { ok: false, error: '送信内容が大きすぎます。', status: 413 }
+    }
+    let input: unknown
+    try {
+      input = JSON.parse(raw)
+    } catch {
+      return { ok: false, error: '送信内容を読み取れませんでした。', status: 400 }
+    }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return { ok: false, error: '送信内容を読み取れませんでした。', status: 400 }
+    }
+    const body = input as Record<string, unknown>
+    return {
+      ok: true,
+      fields: {
+        message: typeof body.message === 'string' ? body.message.trim() : '',
+        email: typeof body.email === 'string' ? body.email.trim() : '',
+        website: typeof body.website === 'string' ? body.website.trim() : '',
+        rawContext: body.context,
+        images: [],
+      },
+    }
+  }
+
+  return { ok: false, error: '送信内容を読み取れませんでした。', status: 415 }
+}
+
 /** FEEDBACK_HEADERS（JSON オブジェクト）を検証してヘッダーに変換する。 */
-function feedbackHeaders(raw: string | undefined): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+function feedbackHeaders(raw: string | undefined, json: boolean): Record<string, string> {
+  const headers: Record<string, string> = json ? { 'Content-Type': 'application/json' } : {}
   if (!raw) return headers
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -228,7 +447,10 @@ function feedbackHeaders(raw: string | undefined): Record<string, string> {
       throw new Error('FEEDBACK_HEADERS must be a JSON object')
     }
     for (const [name, value] of Object.entries(parsed)) {
-      if (typeof value === 'string') headers[name] = value
+      // multipart の boundary を壊すため、Content-Type は上書きさせない。
+      if (typeof value === 'string' && name.toLowerCase() !== 'content-type') {
+        headers[name] = value
+      }
     }
   } catch (error) {
     console.error('FEEDBACK_HEADERS を読み取れませんでした', error)
@@ -277,6 +499,27 @@ function discordFeedbackPayload(feedback: FeedbackPayload): Record<string, unkno
   }
 }
 
+/** 汎用エンドポイント向け。画像は base64 で同梱する。 */
+function genericFeedbackPayload(
+  feedback: FeedbackPayload,
+  images: FeedbackImage[],
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    message: feedback.message,
+    context: feedback.context,
+    receivedAt: feedback.receivedAt,
+  }
+  if (feedback.email) payload.email = feedback.email
+  if (images.length > 0) {
+    payload.images = images.map((image) => ({
+      filename: image.filename,
+      contentType: image.contentType,
+      data: bytesToBase64(image.bytes),
+    }))
+  }
+  return payload
+}
+
 // フィードバックの入り口。送信先は FEEDBACK_ENDPOINT だけで切り替わり、
 // フロントエンドは送信先を知らない。Discord かそれ以外かは URL のホストで判定する。
 app.post('/api/feedback', async (c) => {
@@ -303,38 +546,18 @@ app.post('/api/feedback', async (c) => {
     return c.json({ error: '送信が集中しています。少し待ってから再試行してください。' }, 429)
   }
 
-  const declaredLength = Number(c.req.header('content-length') ?? '0')
-  if (Number.isFinite(declaredLength) && declaredLength > FEEDBACK_MAX_BODY_BYTES) {
-    return c.json({ error: '送信内容が大きすぎます。' }, 413)
+  const parsed = await parseFeedbackRequest(c)
+  if (!parsed.ok) {
+    return c.json({ error: parsed.error }, parsed.status)
   }
-  // ponytail: Content-Length があれば読む前に弾く。chunked の巨大ボディは
-  // プラットフォームの上限まで読むが、レート制限（5回/分）で足りる。
-  // 必要になったらストリームで16KBで打ち切る。
-  const raw = await c.req.text()
-  if (new TextEncoder().encode(raw).byteLength > FEEDBACK_MAX_BODY_BYTES) {
-    return c.json({ error: '送信内容が大きすぎます。' }, 413)
-  }
+  const { message, email, website, rawContext, images } = parsed.fields
 
-  let input: unknown
-  try {
-    input = JSON.parse(raw)
-  } catch {
-    return c.json({ error: '送信内容を読み取れませんでした。' }, 400)
-  }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    return c.json({ error: '送信内容を読み取れませんでした。' }, 400)
-  }
-  const body = input as Record<string, unknown>
-
-  const message = typeof body.message === 'string' ? body.message.trim() : ''
   if (message.length === 0) {
     return c.json({ error: 'フィードバックの内容を入力してください。' }, 400)
   }
   if (message.length > FEEDBACK_MAX_MESSAGE_LENGTH) {
     return c.json({ error: 'フィードバックは2000文字以内で入力してください。' }, 400)
   }
-
-  const email = typeof body.email === 'string' ? body.email.trim() : ''
   if (email.length > FEEDBACK_MAX_EMAIL_LENGTH) {
     return c.json({ error: 'メールアドレスが長すぎます。' }, 400)
   }
@@ -343,37 +566,48 @@ app.post('/api/feedback', async (c) => {
   }
 
   // 画面に見えない honeypot。埋まっていればボットとみなし、転送せず成功を返す。
-  if (typeof body.website === 'string' && body.website.trim().length > 0) {
+  if (website.length > 0) {
     return c.json({ ok: true })
-  }
-
-  const rawContext: Record<string, unknown> =
-    body.context && typeof body.context === 'object' && !Array.isArray(body.context)
-      ? (body.context as Record<string, unknown>)
-      : {}
-  const context: FeedbackContext = {
-    url: optionalText(rawContext.url, 2048),
-    userAgent: optionalText(rawContext.userAgent, 512),
-    viewport: optionalText(rawContext.viewport, 32),
-    mode: rawContext.mode === 'map' || rawContext.mode === 'preview' ? rawContext.mode : undefined,
   }
 
   const feedback: FeedbackPayload = {
     message,
     email: email || undefined,
-    context,
+    context: parseFeedbackContext(rawContext),
     receivedAt: new Date().toISOString(),
   }
-  const payload = isDiscordWebhook(endpoint) ? discordFeedbackPayload(feedback) : feedback
 
   let res: Response
   try {
-    res = await fetch(endpoint.toString(), {
-      method: 'POST',
-      headers: feedbackHeaders(c.env.FEEDBACK_HEADERS),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(FEEDBACK_TIMEOUT_MS),
-    })
+    if (isDiscordWebhook(endpoint) && images.length > 0) {
+      const form = new FormData()
+      form.append('payload_json', JSON.stringify(discordFeedbackPayload(feedback)))
+      images.forEach((image, index) => {
+        form.append(
+          `files[${index}]`,
+          new Blob([image.bytes], { type: image.contentType }),
+          image.filename,
+        )
+      })
+      res = await fetch(endpoint.toString(), {
+        method: 'POST',
+        headers: feedbackHeaders(c.env.FEEDBACK_HEADERS, false),
+        body: form,
+        signal: AbortSignal.timeout(FEEDBACK_IMAGE_TIMEOUT_MS),
+      })
+    } else {
+      const payload = isDiscordWebhook(endpoint)
+        ? discordFeedbackPayload(feedback)
+        : genericFeedbackPayload(feedback, images)
+      res = await fetch(endpoint.toString(), {
+        method: 'POST',
+        headers: feedbackHeaders(c.env.FEEDBACK_HEADERS, true),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(
+          images.length > 0 ? FEEDBACK_IMAGE_TIMEOUT_MS : FEEDBACK_TIMEOUT_MS,
+        ),
+      })
+    }
   } catch (error) {
     console.error('フィードバックの転送に失敗しました', error)
     return c.json({ error: '送信できませんでした。時間をおいて再試行してください。' }, 502)
