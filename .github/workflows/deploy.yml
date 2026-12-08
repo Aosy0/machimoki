@@ -28,14 +28,7 @@ jobs:
       - run: npm test
 
       - name: ビルド
-        env:
-          VITE_CESIUM_ION_TOKEN: ${{ secrets.VITE_CESIUM_ION_TOKEN }}
-        run: |
-          if [ -z "$VITE_CESIUM_ION_TOKEN" ]; then
-            echo "::error::VITE_CESIUM_ION_TOKEN が未設定です（Settings > Secrets and variables > Actions）"
-            exit 1
-          fi
-          npm run build
+        run: npm run build
 
       - name: デプロイ
         env:
