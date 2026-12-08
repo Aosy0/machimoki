@@ -147,6 +147,7 @@ import {
   saveFinalShapeCache,
 } from '../lib/finalShapeCache'
 import { buildFinalShapeInWorker, terminateFinalShapeWorker } from '../lib/finalShape'
+import { summarizeFinalShapeWarnings } from '../lib/finalShapeWarnings'
 import {
   clearSectionSource,
   cutSection,
@@ -914,6 +915,9 @@ export default function Preview3D({
   const [, bumpFinalShapeCacheProbeVersion] = useState(0)
   const [finalShapeOn, setFinalShapeOn] = useState(false)
   const [finalShapeWarnings, setFinalShapeWarnings] = useState<string[]>([])
+  // 建物ごとの除外理由は数十件になることがあるため、詳細は既定で畳む。
+  const [finalShapeWarningsOpen, setFinalShapeWarningsOpen] = useState(false)
+  const finalShapeWarningSummary = summarizeFinalShapeWarnings(finalShapeWarnings)
   // 見た目更新時に警告表示を維持するための現在値。
   const finalShapeWarningsRef = useRef<string[]>([])
   // 断面表示用。完成メッシュ自体は上書きせず、毎回この ref から派生生成する。
@@ -4188,6 +4192,7 @@ export default function Preview3D({
     engravingZoomRef.current = null
     setFinalShapeOn(false)
     setFinalShapeWarnings([])
+    setFinalShapeWarningsOpen(false)
     disposeFinalShapePrimitive()
     const viewer = viewerRef.current
     if (viewer) restoreFinalShapeView(viewer)
@@ -4380,9 +4385,10 @@ export default function Preview3D({
     const wasActive = finalShapeActiveRef.current
     finalShapeActiveRef.current = true
     setFinalShapeOn(true)
-    // 警告は最大3件まで控えめに表示する。見た目更新時も維持できるよう ref にも保持する。
+    // 警告は件数が多くなりうるので、表示側で概要と詳細に分ける。
     finalShapeWarningsRef.current = warnings
-    setFinalShapeWarnings(warnings.slice(0, 3))
+    setFinalShapeWarnings(warnings)
+    setFinalShapeWarningsOpen(false)
     // この表示を作ったときの見た目キーを記録し、色だけの変更を検出する。
     finalShapeAppearanceKeyRef.current = finalShapeAppearanceKey()
     applyFinalShapeView(viewer)
@@ -5795,12 +5801,65 @@ export default function Preview3D({
               borderRadius: 'var(--radius-panel)',
               backdropFilter: 'blur(4px)',
               border: '1px solid var(--border)',
-              pointerEvents: 'none',
+              pointerEvents: 'auto',
+              width: '100%',
               maxWidth: '100%',
+              maxHeight: '40dvh',
+              overflowY: 'auto',
             }}
           >
-            {finalShapeWarnings.map((w, i) => (
-              <div key={i}>{w}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Icon name="warning" size={16} />
+              <span style={{ flex: '1 1 auto', minWidth: 0 }}>
+                {finalShapeWarningSummary.skipped.length > 0
+                  ? `印刷できない建物を ${finalShapeWarningSummary.skipped.length} 棟除外しました`
+                  : '完成形状の警告'}
+              </span>
+              {finalShapeWarningSummary.skipped.length > 0 && (
+                <button
+                  data-testid="final-shape-warnings-toggle"
+                  onClick={() => setFinalShapeWarningsOpen((open) => !open)}
+                  style={WARNING_ACTION_STYLE}
+                >
+                  {finalShapeWarningsOpen ? '閉じる' : '詳細'}
+                </button>
+              )}
+              <button
+                data-testid="final-shape-warnings-dismiss"
+                onClick={() => setFinalShapeWarnings([])}
+                aria-label="警告を閉じる"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 32,
+                  height: 32,
+                  background: 'transparent',
+                  border: '1px solid transparent',
+                  color: 'var(--warn)',
+                  borderRadius: 'var(--radius-control)',
+                  cursor: 'pointer',
+                  padding: 0,
+                  flexShrink: 0,
+                }}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            {finalShapeWarningsOpen &&
+              finalShapeWarningSummary.skipped.map((skip, i) => (
+                <div
+                  key={`${skip.index}-${i}`}
+                  data-testid="final-shape-warning-detail"
+                  style={{ marginTop: '4px', color: 'var(--text-dim)', wordBreak: 'break-word' }}
+                >
+                  建物 {skip.index}：{skip.reason}
+                </div>
+              ))}
+            {finalShapeWarningSummary.others.map((warning, i) => (
+              <div key={`other-${i}`} style={{ marginTop: '4px', wordBreak: 'break-word' }}>
+                {warning}
+              </div>
             ))}
           </div>
         )}
