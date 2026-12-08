@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import Icon from './ui/Icon'
+import { FeedbackForm } from './FeedbackForm'
 import { useHasCoarsePointer, useIsCompactLayout } from '../hooks/useMediaQuery'
 
 interface HelpDetailProps {
@@ -253,6 +254,8 @@ export default function HelpDetail({ mode, isOpen, onClose }: HelpDetailProps) {
             </a>
           </p>
         </section>
+
+        <FeedbackForm mode={mode} />
       </div>
     </div>
   )

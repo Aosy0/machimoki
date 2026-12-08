@@ -1,0 +1,46 @@
+import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+})
+
+test('ヘルプからフィードバックを送信できる', async ({ page }) => {
+  let posted: unknown = null
+  await page.route('**/api/feedback', async (route) => {
+    posted = route.request().postDataJSON()
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
+  })
+
+  await page.getByTestId('help-trigger').click()
+  await expect(page.getByTestId('help-detail-body')).toBeVisible()
+
+  await page.getByTestId('feedback-message').fill('建物が欠けて見えます。')
+  await page.getByTestId('feedback-email').fill('user@example.com')
+  await page.getByTestId('feedback-submit').click()
+
+  await expect(page.getByText('送信しました。ありがとうございます。')).toBeVisible()
+  await expect(page.getByTestId('feedback-message')).toHaveValue('')
+  expect(posted).toMatchObject({
+    message: '建物が欠けて見えます。',
+    email: 'user@example.com',
+    context: { mode: 'map' },
+  })
+})
+
+test('送信に失敗したら入力内容を残してエラーを出す', async ({ page }) => {
+  await page.route('**/api/feedback', async (route) => {
+    await route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'ただいまフィードバックを受け付けられません。' }),
+    })
+  })
+
+  await page.getByTestId('help-trigger').click()
+  const message = page.getByTestId('feedback-message')
+  await message.fill('再現手順: 地図で範囲を選択し、プレビューを開く。')
+  await page.getByTestId('feedback-submit').click()
+
+  await expect(page.getByRole('alert')).toHaveText('ただいまフィードバックを受け付けられません。')
+  await expect(message).toHaveValue('再現手順: 地図で範囲を選択し、プレビューを開く。')
+})

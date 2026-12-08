@@ -1,4 +1,10 @@
-import type { Bounds, ExportFormat, ExportOptions, ValidationResult } from '../types/api'
+import type {
+  Bounds,
+  ExportFormat,
+  ExportOptions,
+  FeedbackInput,
+  ValidationResult,
+} from '../types/api'
 
 async function readErrorMessage(res: Response): Promise<string> {
   const text = await res.text()
@@ -48,4 +54,24 @@ export async function validateModel(file: File): Promise<ValidationResult> {
   })
   if (!res.ok) throw new Error(await readErrorMessage(res))
   return res.json()
+}
+
+/** ヘルプ内のフィードバックを送る。送信先は Worker 側の設定で決まる。 */
+export async function sendFeedback(input: FeedbackInput): Promise<void> {
+  let res: Response
+  try {
+    res = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+  } catch {
+    throw new Error('通信に失敗しました。時間をおいて再試行してください。')
+  }
+  if (res.ok) return
+  // 転送先やプロキシの生のエラーを UI に出さず、JSON の error だけを使う。
+  const message = res.headers.get('content-type')?.includes('application/json')
+    ? await readErrorMessage(res)
+    : '送信できませんでした。時間をおいて再試行してください。'
+  throw new Error(message)
 }

@@ -123,9 +123,15 @@ app.get('/api/coverage/tiles/:z/:x/:y', async (c) => {
 })
 
 // Simple fixed-window rate limiter using KV
-async function checkRateLimit(kv: KVNamespace, ip: string, limit: number): Promise<boolean> {
+async function checkRateLimit(
+  kv: KVNamespace,
+  ip: string,
+  limit: number,
+  scope = '',
+): Promise<boolean> {
   const window = Math.floor(Date.now() / 60000)
-  const key = `rate:${ip}:${window}`
+  const prefix = scope ? `${scope}:` : ''
+  const key = `rate:${prefix}${ip}:${window}`
   const countStr = await kv.get(key)
   const count = countStr ? parseInt(countStr, 10) : 0
   if (count >= limit) return false
@@ -184,6 +190,199 @@ app.post('/api/validate', async (c) => {
   }
 
   return fetch(originUrl(c.env.ORIGIN_URL, '/api/validate'), c.req.raw)
+})
+
+const FEEDBACK_MAX_BODY_BYTES = 16 * 1024
+const FEEDBACK_MAX_MESSAGE_LENGTH = 2000
+const FEEDBACK_MAX_EMAIL_LENGTH = 254
+const FEEDBACK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const FEEDBACK_TIMEOUT_MS = 5000
+
+interface FeedbackContext {
+  url?: string
+  userAgent?: string
+  viewport?: string
+  mode?: 'map' | 'preview'
+}
+
+interface FeedbackPayload {
+  message: string
+  email?: string
+  context: FeedbackContext
+  receivedAt: string
+}
+
+function optionalText(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text.length > 0 ? text.slice(0, maxLength) : undefined
+}
+
+/** FEEDBACK_HEADERS（JSON オブジェクト）を検証してヘッダーに変換する。 */
+function feedbackHeaders(raw: string | undefined): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (!raw) return headers
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('FEEDBACK_HEADERS must be a JSON object')
+    }
+    for (const [name, value] of Object.entries(parsed)) {
+      if (typeof value === 'string') headers[name] = value
+    }
+  } catch (error) {
+    console.error('FEEDBACK_HEADERS を読み取れませんでした', error)
+  }
+  return headers
+}
+
+function isDiscordWebhook(url: URL): boolean {
+  return /(^|\.)discord(app)?\.com$/.test(url.hostname)
+}
+
+/** Discord の Webhook は content / embeds 形式しか受け付けないため変換する。 */
+function discordFeedbackPayload(feedback: FeedbackPayload): Record<string, unknown> {
+  const fields: Array<{ name: string; value: string; inline?: boolean }> = []
+  if (feedback.email) {
+    fields.push({ name: 'メール', value: feedback.email, inline: true })
+  }
+  if (feedback.context.mode) {
+    fields.push({
+      name: '画面',
+      value: feedback.context.mode === 'preview' ? '3Dプレビュー' : '地図',
+      inline: true,
+    })
+  }
+  if (feedback.context.viewport) {
+    fields.push({ name: '画面サイズ', value: feedback.context.viewport, inline: true })
+  }
+  if (feedback.context.url) {
+    fields.push({ name: 'URL', value: feedback.context.url.slice(0, 1000) })
+  }
+  if (feedback.context.userAgent) {
+    fields.push({ name: 'User-Agent', value: feedback.context.userAgent })
+  }
+  return {
+    embeds: [
+      {
+        title: 'Machimoki フィードバック',
+        description: feedback.message,
+        color: 0x00bcd4,
+        fields,
+        timestamp: feedback.receivedAt,
+      },
+    ],
+    // 本文中の @everyone などがメンションとして解釈されないようにする。
+    allowed_mentions: { parse: [] },
+  }
+}
+
+// フィードバックの入り口。送信先は FEEDBACK_ENDPOINT だけで切り替わり、
+// フロントエンドは送信先を知らない。Discord かそれ以外かは URL のホストで判定する。
+app.post('/api/feedback', async (c) => {
+  const endpointValue = c.env.FEEDBACK_ENDPOINT
+  if (!endpointValue) {
+    return c.json({ error: 'ただいまフィードバックを受け付けられません。' }, 503)
+  }
+
+  let endpoint: URL
+  try {
+    endpoint = new URL(endpointValue)
+  } catch {
+    console.error('FEEDBACK_ENDPOINT が URL として不正です')
+    return c.json({ error: 'ただいまフィードバックを受け付けられません。' }, 503)
+  }
+  if (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') {
+    console.error('FEEDBACK_ENDPOINT は http(s) URL を指定してください')
+    return c.json({ error: 'ただいまフィードバックを受け付けられません。' }, 503)
+  }
+
+  const ip = c.req.header('CF-Connecting-IP') || 'unknown'
+  const allowed = await checkRateLimit(c.env.KV, ip, 5, 'feedback')
+  if (!allowed) {
+    return c.json({ error: '送信が集中しています。少し待ってから再試行してください。' }, 429)
+  }
+
+  const declaredLength = Number(c.req.header('content-length') ?? '0')
+  if (Number.isFinite(declaredLength) && declaredLength > FEEDBACK_MAX_BODY_BYTES) {
+    return c.json({ error: '送信内容が大きすぎます。' }, 413)
+  }
+  // ponytail: Content-Length があれば読む前に弾く。chunked の巨大ボディは
+  // プラットフォームの上限まで読むが、レート制限（5回/分）で足りる。
+  // 必要になったらストリームで16KBで打ち切る。
+  const raw = await c.req.text()
+  if (new TextEncoder().encode(raw).byteLength > FEEDBACK_MAX_BODY_BYTES) {
+    return c.json({ error: '送信内容が大きすぎます。' }, 413)
+  }
+
+  let input: unknown
+  try {
+    input = JSON.parse(raw)
+  } catch {
+    return c.json({ error: '送信内容を読み取れませんでした。' }, 400)
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return c.json({ error: '送信内容を読み取れませんでした。' }, 400)
+  }
+  const body = input as Record<string, unknown>
+
+  const message = typeof body.message === 'string' ? body.message.trim() : ''
+  if (message.length === 0) {
+    return c.json({ error: 'フィードバックの内容を入力してください。' }, 400)
+  }
+  if (message.length > FEEDBACK_MAX_MESSAGE_LENGTH) {
+    return c.json({ error: 'フィードバックは2000文字以内で入力してください。' }, 400)
+  }
+
+  const email = typeof body.email === 'string' ? body.email.trim() : ''
+  if (email.length > FEEDBACK_MAX_EMAIL_LENGTH) {
+    return c.json({ error: 'メールアドレスが長すぎます。' }, 400)
+  }
+  if (email.length > 0 && !FEEDBACK_EMAIL_PATTERN.test(email)) {
+    return c.json({ error: 'メールアドレスの形式が正しくありません。' }, 400)
+  }
+
+  // 画面に見えない honeypot。埋まっていればボットとみなし、転送せず成功を返す。
+  if (typeof body.website === 'string' && body.website.trim().length > 0) {
+    return c.json({ ok: true })
+  }
+
+  const rawContext: Record<string, unknown> =
+    body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+      ? (body.context as Record<string, unknown>)
+      : {}
+  const context: FeedbackContext = {
+    url: optionalText(rawContext.url, 2048),
+    userAgent: optionalText(rawContext.userAgent, 512),
+    viewport: optionalText(rawContext.viewport, 32),
+    mode: rawContext.mode === 'map' || rawContext.mode === 'preview' ? rawContext.mode : undefined,
+  }
+
+  const feedback: FeedbackPayload = {
+    message,
+    email: email || undefined,
+    context,
+    receivedAt: new Date().toISOString(),
+  }
+  const payload = isDiscordWebhook(endpoint) ? discordFeedbackPayload(feedback) : feedback
+
+  let res: Response
+  try {
+    res = await fetch(endpoint.toString(), {
+      method: 'POST',
+      headers: feedbackHeaders(c.env.FEEDBACK_HEADERS),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(FEEDBACK_TIMEOUT_MS),
+    })
+  } catch (error) {
+    console.error('フィードバックの転送に失敗しました', error)
+    return c.json({ error: '送信できませんでした。時間をおいて再試行してください。' }, 502)
+  }
+  if (!res.ok) {
+    console.error('フィードバックの転送先がエラーを返しました', res.status)
+    return c.json({ error: '送信できませんでした。時間をおいて再試行してください。' }, 502)
+  }
+  return c.json({ ok: true })
 })
 
 // 未知のパスは静的404ページを404ステータスで返す。

@@ -53,3 +53,23 @@ export interface ValidationResult {
   self_intersections: number
   statusCode: string
 }
+
+export interface FeedbackContext {
+  /** 送信元ページの URL */
+  url?: string
+  /** ブラウザの User-Agent */
+  userAgent?: string
+  /** 画面サイズ（例: 1280x720） */
+  viewport?: string
+  /** 表示していた画面 */
+  mode?: 'map' | 'preview'
+}
+
+export interface FeedbackInput {
+  message: string
+  /** 返信が必要な場合のみ入力する連絡先 */
+  email?: string
+  /** ボット除けの honeypot。通常の利用では空。 */
+  website?: string
+  context: FeedbackContext
+}

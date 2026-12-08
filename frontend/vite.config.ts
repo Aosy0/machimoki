@@ -46,6 +46,12 @@ export default defineConfig({
       ],
     },
     proxy: {
+      // フィードバックは Worker が受ける。npm run dev は frontend と core だけを起動するため、
+      // ローカルでフォームを試すときは npm run dev:worker（8787）も起動する。
+      '/api/feedback': {
+        target: 'http://localhost:8787',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://localhost:3000',
         changeOrigin: true,

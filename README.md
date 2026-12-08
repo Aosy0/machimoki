@@ -254,6 +254,39 @@ curl -X POST http://localhost:3000/api/export \
 
 ---
 
+## フィードバックの送信先（運用者向け）
+
+アプリのヘルプにある「フィードバック」は `POST /api/feedback` に送られ、Worker が
+`FEEDBACK_ENDPOINT` の送信先へ転送します。送信先はフロントエンドに含まれないため、
+どこへ送るかを変えてもUIは変わりません。
+
+本番では Worker の secret に設定します。
+
+```bash
+cd worker
+npx wrangler secret put FEEDBACK_ENDPOINT
+# 例: https://discord.com/api/webhooks/...
+```
+
+ローカル開発では `worker/.dev.vars` に書きます。
+
+```dotenv
+FEEDBACK_ENDPOINT=https://example.com/feedback
+```
+
+`npm run dev` は frontend と core だけを起動します。ブラウザからフォームを試すときは、
+別ターミナルで `npm run dev:worker` を起動してください（`/api/feedback` は Vite が
+Worker の 8787 番へプロキシします）。`frontend/dist` が無い場合は、先に
+`npm run build -w frontend` を実行してください。
+
+- Discord の Webhook URL を指定すると、`embeds` 形式（本文・メール・URL・ブラウザ情報）で送信します。
+- それ以外の URL には次の JSON を `POST` します。
+  `{ "message": "...", "email": "...", "context": { "url": "...", "userAgent": "...", "viewport": "...", "mode": "map" }, "receivedAt": "..." }`
+- 転送先で認証ヘッダーが必要な場合は、`FEEDBACK_HEADERS` に JSON オブジェクトを設定します
+  （例: `{"Authorization":"Bearer ..."}`）。`npx wrangler secret put FEEDBACK_HEADERS`
+- `FEEDBACK_ENDPOINT` が未設定のとき、`/api/feedback` は `503` を返します。
+- 送信先の変更は secret の更新だけで済み、コードの変更やUIの再ビルドは不要です。
+
 ## ライセンス・帰属（商用利用について）
 
 本アプリは **Cesium Ion を一切使用しません**。CesiumJS（Apache 2.0）のみを使用し、地形は PLATEAU の quantized-mesh 直配信、3D Tiles は PLATEAU 公式配信、背景地図は国土地理院タイルを使用しています。そのため **Cesium Ion の商用制限の対象外**です。
