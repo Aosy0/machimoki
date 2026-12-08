@@ -223,6 +223,20 @@ export function buildEngineMeshPrimitive(
       values: shellDirValues,
     })
   }
+  if (useSectionClip) {
+    // シェーダーは bottomFlag / shellDir を無条件に読む。値を持たない形状でも
+    // 属性が無いと Cesium が描画を止めるため、0 埋めで必ず渡す。
+    customAttributes.bottomFlag ??= new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 1,
+      values: new Float32Array(count),
+    })
+    customAttributes.shellDir ??= new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 3,
+      values: new Float32Array(count * 3),
+    })
+  }
   let vertexShaderSource: string | undefined
   let fragmentShaderSource: string | undefined
   if (useSectionClip) {
