@@ -40,8 +40,18 @@ jobs:
         run: |
           set -euo pipefail
           base=https://machimoki.aosy.f5.si
-          curl -fsS "$base/health" | grep -q '"status":"ok"'
           asset=$(grep -oE 'assets/index-[^"]+\.js' frontend/dist/index.html | head -1)
           test -n "$asset"
-          curl -fsS "$base/" | grep -q "$asset"
-          echo "本番確認OK: $asset"
+          # デプロイ直後は古い index が返ることがあるため、新しい asset が
+          # 配信されるまで少し待つ。
+          for attempt in $(seq 1 10); do
+            if curl -fsS "$base/health" | grep -q '"status":"ok"' &&
+               curl -fsS "$base/" | grep -q "$asset"; then
+              echo "本番確認OK: $asset"
+              exit 0
+            fi
+            echo "本番確認を待機中 ($attempt/10): $asset"
+            sleep 3
+          done
+          echo "本番確認に失敗: $asset" >&2
+          exit 1
