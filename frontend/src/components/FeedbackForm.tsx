@@ -1,6 +1,7 @@
 import type { ChangeEvent, FormEvent } from 'react'
 import { useRef, useState } from 'react'
 import { sendFeedback } from '../lib/apiClient'
+import { APP_VERSION } from '../lib/appVersion'
 import { collectDeviceInfo } from '../lib/deviceInfo'
 
 const MAX_MESSAGE_LENGTH = 2000
@@ -120,6 +121,7 @@ export function FeedbackForm({ mode, showTitle = true }: FeedbackFormProps) {
             userAgent: navigator.userAgent,
             viewport: `${window.innerWidth}x${window.innerHeight}`,
             device: collectDeviceInfo(),
+            version: APP_VERSION,
             mode,
           },
         },

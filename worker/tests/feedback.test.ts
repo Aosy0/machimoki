@@ -42,6 +42,7 @@ function validBody(overrides: Record<string, unknown> = {}) {
       url: 'https://machimoki.aosy.f5.si/',
       userAgent: 'test-agent',
       viewport: '1280x720',
+      version: '1.0.0',
       mode: 'map',
     },
     ...overrides,
@@ -147,6 +148,7 @@ describe('POST /api/feedback', () => {
       url: 'https://machimoki.aosy.f5.si/',
       userAgent: 'test-agent',
       viewport: '1280x720',
+      version: '1.0.0',
       mode: 'map',
     })
     expect(Number.isNaN(Date.parse(payload.receivedAt))).toBe(false)
@@ -195,6 +197,7 @@ describe('POST /api/feedback', () => {
     expect(payload.embeds[0].description).toBe('建物の一部が欠けて表示されます。')
     expect(payload.embeds[0].fields).toEqual(
       expect.arrayContaining([
+        { name: 'バージョン', value: 'v1.0.0', inline: true },
         { name: 'メール', value: 'user@example.com', inline: true },
         { name: '画面', value: '地図', inline: true },
       ]),

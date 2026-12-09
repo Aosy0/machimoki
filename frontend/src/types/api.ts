@@ -65,6 +65,8 @@ export interface FeedbackContext {
   mode?: 'map' | 'preview'
   /** 端末の種類・画面サイズなどの推定情報（送信時に自動収集） */
   device?: string
+  /** 送信時のアプリバージョン（例: 1.0.0） */
+  version?: string
 }
 
 export interface FeedbackInput {

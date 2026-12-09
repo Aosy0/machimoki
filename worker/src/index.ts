@@ -210,6 +210,8 @@ interface FeedbackContext {
   viewport?: string
   /** 端末の種類・画面サイズなどの推定情報（クライアント生成） */
   device?: string
+  /** 送信時のアプリバージョン（クライアント生成） */
+  version?: string
   mode?: 'map' | 'preview'
 }
 
@@ -351,6 +353,7 @@ function parseFeedbackContext(value: unknown): FeedbackContext {
     userAgent: optionalText(raw.userAgent, 512),
     viewport: optionalText(raw.viewport, 32),
     device: optionalText(raw.device, 1024),
+    version: optionalText(raw.version, 32),
     mode: raw.mode === 'map' || raw.mode === 'preview' ? raw.mode : undefined,
   }
 }
@@ -468,6 +471,9 @@ function isDiscordWebhook(url: URL): boolean {
 /** Discord の Webhook は content / embeds 形式しか受け付けないため変換する。 */
 function discordFeedbackPayload(feedback: FeedbackPayload): Record<string, unknown> {
   const fields: Array<{ name: string; value: string; inline?: boolean }> = []
+  if (feedback.context.version) {
+    fields.push({ name: 'バージョン', value: `v${feedback.context.version}`, inline: true })
+  }
   if (feedback.email) {
     fields.push({ name: 'メール', value: feedback.email, inline: true })
   }

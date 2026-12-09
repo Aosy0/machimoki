@@ -281,16 +281,21 @@ Worker の 8787 番へプロキシします）。`frontend/dist` が無い場合
 
 - 画像は3枚まで（1枚4MB・合計10MB、PNG / JPEG / WebP / GIF）。Discord には添付ファイルとして、
   それ以外の送信先には base64 の `images` として送ります。
-- Discord の Webhook URL を指定すると、`embeds` 形式（本文・メール・URL・ブラウザ情報・端末の推定）で送信します。
+- Discord の Webhook URL を指定すると、`embeds` 形式（本文・メール・URL・ブラウザ情報・端末の推定・バージョン）で送信します。
 - それ以外の URL には次の JSON を `POST` します。
-  `{ "message": "...", "email": "...", "context": { "url": "...", "userAgent": "...", "viewport": "...", "mode": "map", "device": "推定: ..." }, "receivedAt": "..." }`
+  `{ "message": "...", "email": "...", "context": { "url": "...", "userAgent": "...", "viewport": "...", "mode": "map", "device": "推定: ...", "version": "1.0.0" }, "receivedAt": "..." }`
   画像があるときは `"images": [{ "filename": "feedback-1.png", "contentType": "image/png", "data": "<base64>" }]` が加わります。
   `context.device` は、UA・画面サイズ・タッチ点数・ウィンドウ状態・CPUコア数などから
-  クライアントが推定した端末情報です。改ざんできるため、内容は参考程度に扱ってください。
+  クライアントが推定した端末情報です。`context.version` は送信時のアプリバージョンです。
+  どちらもクライアント生成なので、改ざんできる前提で参考程度に扱ってください。
 - 転送先で認証ヘッダーが必要な場合は、`FEEDBACK_HEADERS` に JSON オブジェクトを設定します
   （例: `{"Authorization":"Bearer ..."}`）。`npx wrangler secret put FEEDBACK_HEADERS`
 - `FEEDBACK_ENDPOINT` が未設定のとき、`/api/feedback` は `503` を返します。
 - 送信先の変更は secret の更新だけで済み、コードの変更やUIの再ビルドは不要です。
+
+## バージョン
+
+アプリのバージョンはルートの `package.json` の `version` を唯一の情報源とし、[Semantic Versioning](https://semver.org/lang/ja/) で管理します。最初の明示的なバージョンは `1.0.0`（2026-12-10）。不具合修正は patch、後方互換の機能追加は minor、互換性を壊す変更は major を上げます。フィードバックには送信時のバージョンが `context.version` として付き、Discord では「バージョン」フィールドに表示されます。
 
 ## ライセンス・帰属（商用利用について）
 

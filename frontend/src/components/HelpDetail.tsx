@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import Icon from './ui/Icon'
 import { FeedbackForm } from './FeedbackForm'
+import { APP_VERSION } from '../lib/appVersion'
 import { useHasCoarsePointer, useIsCompactLayout, useIsNarrowLayout } from '../hooks/useMediaQuery'
 
 interface HelpDetailProps {
@@ -193,6 +194,14 @@ export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: Hel
         <h2 id={titleId} style={{ margin: 0, fontSize: 16, fontWeight: 500 }}>
           {isFeedback ? 'フィードバック' : '操作方法'}
         </h2>
+        {isFeedback ? (
+          <span
+            data-testid="feedback-version"
+            style={{ marginRight: 'auto', fontSize: 11, color: 'var(--text-muted)' }}
+          >
+            v{APP_VERSION}
+          </span>
+        ) : null}
         <button
           ref={closeRef}
           type="button"

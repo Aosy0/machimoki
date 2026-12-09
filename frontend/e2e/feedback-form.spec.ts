@@ -25,8 +25,9 @@ test('ヘルプからフィードバックを送信できる', async ({ page }) 
     email: 'user@example.com',
     context: { mode: 'map' },
   })
-  const context = (posted as { context?: { device?: string } }).context
+  const context = (posted as { context?: { device?: string; version?: string } }).context
   expect(context?.device).toContain('推定:')
+  expect(context?.version).toMatch(/^\d+\.\d+\.\d+$/)
 })
 
 test('画像を添付するとmultipartで送る', async ({ page }) => {
@@ -79,6 +80,7 @@ test('ヘッダーのフィードバックボタンで専用パネルを開け�
   const panel = page.getByTestId('feedback-detail')
   await expect(panel).toBeVisible()
   await expect(panel.getByRole('heading', { level: 2 })).toHaveText('フィードバック')
+  await expect(page.getByTestId('feedback-version')).toHaveText(/^v\d+\.\d+\.\d+$/)
   await expect(panel.getByText('操作方法')).toHaveCount(0)
   await expect(page.getByTestId('feedback-form')).toBeVisible()
   await expect(trigger).toHaveAttribute('aria-expanded', 'true')
@@ -110,9 +112,13 @@ test('3Dプレビューでもヘッダーからフィードバックを送れる
 
   await page.getByRole('tab', { name: '3Dプレビュー' }).click()
   await page.getByTestId('feedback-trigger').click()
+  const shownVersion = await page.getByTestId('feedback-version').textContent()
   await page.getByTestId('feedback-message').fill('プレビューからです。')
   await page.getByTestId('feedback-submit').click()
 
   await expect(page.getByText('送信しました。ありがとうございます。')).toBeVisible()
   expect(posted).toMatchObject({ message: 'プレビューからです。', context: { mode: 'preview' } })
+  const context = (posted as { context?: { version?: string } }).context
+  expect(context?.version).toMatch(/^\d+\.\d+\.\d+$/)
+  expect(shownVersion).toBe(`v${context?.version}`)
 })
