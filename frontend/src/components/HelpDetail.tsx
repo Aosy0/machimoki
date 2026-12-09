@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import Icon from './ui/Icon'
 import { FeedbackForm } from './FeedbackForm'
-import { APP_VERSION } from '../lib/appVersion'
+import { APP_VERSION, reloadToLatest } from '../lib/appVersion'
 import { useHasCoarsePointer, useIsCompactLayout, useIsNarrowLayout } from '../hooks/useMediaQuery'
 
 interface HelpDetailProps {
@@ -202,6 +202,17 @@ export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: Hel
             v{APP_VERSION}
           </span>
         ) : null}
+        <button
+          type="button"
+          className="help-detail-close"
+          onClick={reloadToLatest}
+          aria-label="最新版に更新"
+          title="最新版に更新（再読み込み）"
+          data-testid="app-update-trigger"
+          style={{ marginLeft: isFeedback ? 0 : 'auto' }}
+        >
+          <Icon name="reset" size={16} />
+        </button>
         <button
           ref={closeRef}
           type="button"

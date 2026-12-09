@@ -307,6 +307,10 @@ Worker の 8787 番へプロキシします）。`frontend/dist` が無い場合
 
 `npm version` はルートの `package.json` と `package-lock.json` を更新します。`--no-git-tag-version` を付けるとコミットとタグを作らないため、機能追加・修正のコミットにそのまま含められます。ドキュメント・テスト・CI・リファクタリングだけの変更では、利用者に影響しない限り上げる必要はありません。バージョンは `frontend/src/lib/appVersion.ts` 経由で画面と送信内容に反映されます。
 
+ヘルプ／フィードバックパネルのヘッダーにある更新ボタン（円形の矢印）は、現在の URL に
+`?v=<timestamp>` を付けて再読み込みします。Service Worker を使っていないため、HTML の
+HTTP キャッシュを避けて最新の HTML とハッシュ付きアセットを取得するにはこれで十分です。
+
 ## ライセンス・帰属（商用利用について）
 
 本アプリは **Cesium Ion を一切使用しません**。CesiumJS（Apache 2.0）のみを使用し、地形は PLATEAU の quantized-mesh 直配信、3D Tiles は PLATEAU 公式配信、背景地図は国土地理院タイルを使用しています。そのため **Cesium Ion の商用制限の対象外**です。
