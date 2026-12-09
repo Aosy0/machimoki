@@ -63,6 +63,8 @@ export interface FeedbackContext {
   viewport?: string
   /** 表示していた画面 */
   mode?: 'map' | 'preview'
+  /** 端末の種類・画面サイズなどの推定情報（送信時に自動収集） */
+  device?: string
 }
 
 export interface FeedbackInput {

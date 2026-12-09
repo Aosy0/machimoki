@@ -25,6 +25,8 @@ test('ヘルプからフィードバックを送信できる', async ({ page }) 
     email: 'user@example.com',
     context: { mode: 'map' },
   })
+  const context = (posted as { context?: { device?: string } }).context
+  expect(context?.device).toContain('推定:')
 })
 
 test('画像を添付するとmultipartで送る', async ({ page }) => {

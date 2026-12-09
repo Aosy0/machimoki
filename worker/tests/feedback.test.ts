@@ -152,6 +152,36 @@ describe('POST /api/feedback', () => {
     expect(Number.isNaN(Date.parse(payload.receivedAt))).toBe(false)
   })
 
+  it('端末の推定情報をcontextに載せて転送する', async () => {
+    const fetchMock = mockFetch()
+    const device = '推定: Windows 10/11 / Chrome 131 / デスクトップ / マウス / ウィンドウ'
+    const res = await postFeedback(
+      validBody({ context: { ...validBody().context, device } }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://example.com/hook' }),
+    )
+
+    expect(res.status).toBe(200)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    const payload = JSON.parse(String(init.body))
+    expect(payload.context.device).toBe(device)
+  })
+
+  it('Discordでは端末情報を専用フィールドにする', async () => {
+    const fetchMock = mockFetch()
+    const device = '推定: iPadOS / Safari 15 / タブレット / タッチ / ブラウザ'
+    const res = await postFeedback(
+      validBody({ context: { ...validBody().context, device } }),
+      makeEnv({ FEEDBACK_ENDPOINT: 'https://discord.com/api/webhooks/123/token' }),
+    )
+
+    expect(res.status).toBe(200)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    const payload = JSON.parse(String(init.body))
+    expect(payload.embeds[0].fields).toEqual(
+      expect.arrayContaining([{ name: '端末', value: device }]),
+    )
+  })
+
   it('Discord Webhookにはembeds形式で送る', async () => {
     const fetchMock = mockFetch()
     const env = makeEnv({ FEEDBACK_ENDPOINT: 'https://discord.com/api/webhooks/123/token' })

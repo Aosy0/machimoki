@@ -208,6 +208,8 @@ interface FeedbackContext {
   url?: string
   userAgent?: string
   viewport?: string
+  /** 端末の種類・画面サイズなどの推定情報（クライアント生成） */
+  device?: string
   mode?: 'map' | 'preview'
 }
 
@@ -348,6 +350,7 @@ function parseFeedbackContext(value: unknown): FeedbackContext {
     url: optionalText(raw.url, 2048),
     userAgent: optionalText(raw.userAgent, 512),
     viewport: optionalText(raw.viewport, 32),
+    device: optionalText(raw.device, 1024),
     mode: raw.mode === 'map' || raw.mode === 'preview' ? raw.mode : undefined,
   }
 }
@@ -477,6 +480,9 @@ function discordFeedbackPayload(feedback: FeedbackPayload): Record<string, unkno
   }
   if (feedback.context.viewport) {
     fields.push({ name: '画面サイズ', value: feedback.context.viewport, inline: true })
+  }
+  if (feedback.context.device) {
+    fields.push({ name: '端末', value: feedback.context.device })
   }
   if (feedback.context.url) {
     fields.push({ name: 'URL', value: feedback.context.url.slice(0, 1000) })

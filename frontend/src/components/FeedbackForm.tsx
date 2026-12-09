@@ -1,6 +1,7 @@
 import type { ChangeEvent, FormEvent } from 'react'
 import { useRef, useState } from 'react'
 import { sendFeedback } from '../lib/apiClient'
+import { collectDeviceInfo } from '../lib/deviceInfo'
 
 const MAX_MESSAGE_LENGTH = 2000
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -118,6 +119,7 @@ export function FeedbackForm({ mode, showTitle = true }: FeedbackFormProps) {
             url: window.location.href,
             userAgent: navigator.userAgent,
             viewport: `${window.innerWidth}x${window.innerHeight}`,
+            device: collectDeviceInfo(),
             mode,
           },
         },
@@ -144,7 +146,7 @@ export function FeedbackForm({ mode, showTitle = true }: FeedbackFormProps) {
       {showTitle ? <h3 style={titleStyle}>フィードバック</h3> : null}
       <form onSubmit={handleSubmit} noValidate data-testid="feedback-form">
         <p style={{ margin: '0 0 8px', color: 'var(--text-dim)' }}>
-          不具合や要望があれば教えてください。内容と画像はこのサイトのサーバーに保存されず、開発者に届きます。
+          不具合や要望があれば教えてください。内容と画像はこのサイトのサーバーに保存されず、開発者に届きます。端末の種類・画面サイズなどの技術情報も一緒に送られます。
         </p>
 
         <div
