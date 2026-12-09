@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import Icon from './ui/Icon'
 import { FeedbackForm } from './FeedbackForm'
-import { useHasCoarsePointer, useIsCompactLayout } from '../hooks/useMediaQuery'
+import { useHasCoarsePointer, useIsCompactLayout, useIsNarrowLayout } from '../hooks/useMediaQuery'
 
 interface HelpDetailProps {
   mode: 'map' | 'preview'
@@ -111,12 +111,12 @@ const effectStyle: CSSProperties = {
 }
 
 /**
- * 地図・プレビュー共通のヘルプ詳細。下部ヒントのボタンとヘッダーの「?」から
- * 同じ表示面を開く。view='feedback' はヘッダーのフィードバックボタン用で、
- * フォームだけを出す。モバイルではモードバーの上にボトムシートとして出す。
+ * 地図・プレビュー共通のヘルプ詳細。ヘッダーの「?」とフィードバックボタンの
+ * すぐ下に同じ表示面を開く。view='feedback' はフォームだけを出す。
  */
 export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: HelpDetailProps) {
   const isCompact = useIsCompactLayout()
+  const isNarrow = useIsNarrowLayout()
   const hasCoarsePointer = useHasCoarsePointer()
   const isFeedback = view === 'feedback'
   const panelId = isFeedback ? 'feedback-detail' : 'help-detail'
@@ -145,41 +145,30 @@ export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: Hel
 
   const controls =
     mode === 'map' ? mapControls(hasCoarsePointer) : previewControls(hasCoarsePointer)
-  const containerStyle: CSSProperties = isCompact
-    ? {
-        position: 'absolute',
-        left: 8,
-        right: 8,
-        bottom:
-          mode === 'map'
-            ? 'calc(84px + env(safe-area-inset-bottom))'
-            : 'calc(16px + env(safe-area-inset-bottom))',
-        maxHeight: '66dvh',
-        zIndex: 320,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        background: 'var(--surface)',
-        color: 'var(--text)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-panel)',
-      }
-    : {
-        position: 'absolute',
-        left: '50%',
-        bottom: mode === 'map' ? 80 : 24,
-        transform: 'translateX(-50%)',
-        width: 360,
-        maxHeight: 'calc(100% - 100px)',
-        zIndex: 320,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        background: 'var(--surface)',
-        color: 'var(--text)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-panel)',
-      }
+  // ヘッダーのボタンのすぐ下に出す。狭いスマホは横幅いっぱい、それ以外は右端寄せ。
+  const bottomClearance = isCompact
+    ? mode === 'map'
+      ? '84px'
+      : '16px'
+    : mode === 'map'
+      ? '80px'
+      : '24px'
+  const containerStyle: CSSProperties = {
+    position: 'absolute',
+    top: 8,
+    right: isCompact ? 8 : 12,
+    left: isNarrow ? 8 : 'auto',
+    width: isNarrow ? 'auto' : 360,
+    maxHeight: `calc(100% - 8px - ${bottomClearance} - env(safe-area-inset-bottom))`,
+    zIndex: 320,
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    background: 'var(--surface-solid)',
+    color: 'var(--text)',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius-panel)',
+  }
 
   return (
     <div
