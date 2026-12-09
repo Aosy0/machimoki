@@ -1,27 +1,29 @@
 /*
  * Machimoki の静的ページ（/plateau-3dprint/ /guide/ /faq/）共通スタイル。
  * 方向づけ: 正確・地図的・静かに技術的。
- * 面はインク寄りの暗色ランプ、色はアクセント1色（アプリと同じ #00bcd4）だけに使う。
+ * 面は白と紙、文字はインク、色は深い青緑のアクセント1色だけに使う。
  * アプリ本体は 100dvh の全画面UIなので、このCSSは静的ページ専用。
  */
 
 :root {
-  color-scheme: dark;
-  --bg: #101418;
-  --bg-soft: #141920;
-  --surface: #191f26;
-  --surface-2: #1f262e;
-  --line: rgba(238, 242, 247, 0.09);
-  --line-strong: rgba(238, 242, 247, 0.18);
-  --text: #eef2f7;
-  --text-dim: #a8b3c0;
-  --text-muted: #7c8794;
-  --accent: #00bcd4;
-  --accent-hover: #3acadd;
-  --accent-soft: rgba(0, 188, 212, 0.08);
-  --radius-sm: 8px;
-  --radius: 12px;
-  --radius-lg: 16px;
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-soft: #f6f5f1;
+  --surface: #ffffff;
+  --surface-2: #efeee9;
+  --line: rgba(24, 24, 22, 0.12);
+  --line-strong: rgba(24, 24, 22, 0.24);
+  --text: #181816;
+  --text-dim: #4e4e49;
+  --text-muted: #77776f;
+  --accent: #0b6b75;
+  --accent-hover: #08545c;
+  --accent-soft: rgba(11, 107, 117, 0.08);
+  --ink: #181816;
+  --on-ink: #ffffff;
+  --radius-sm: 2px;
+  --radius: 3px;
+  --radius-lg: 4px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
 }
@@ -86,7 +88,7 @@ dd {
 }
 
 ::selection {
-  background: rgba(0, 188, 212, 0.28);
+  background: rgba(11, 107, 117, 0.18);
   color: var(--text);
 }
 
@@ -126,9 +128,7 @@ strong {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(16, 20, 24, 0.82);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: #fff;
   border-bottom: 1px solid var(--line);
 }
 
@@ -189,12 +189,12 @@ strong {
 
 .site-nav a:hover {
   color: var(--text);
-  background: var(--surface);
+  background: var(--bg-soft);
 }
 
 .site-nav a[aria-current='page'] {
   color: var(--text);
-  background: var(--surface);
+  background: var(--bg-soft);
 }
 
 .header-cta {
@@ -215,7 +215,7 @@ strong {
 }
 
 .header-cta:hover {
-  background: var(--surface);
+  background: var(--bg-soft);
   border-color: var(--line-strong);
   color: var(--text);
 }
@@ -295,7 +295,11 @@ strong {
 }
 
 .hero__accent {
-  color: var(--accent);
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
 }
 
 /* 短い助詞だけが最終行に落ちるのを避けるための最小限の禁止改行。 */
@@ -327,10 +331,9 @@ strong {
 
 .hero__visual {
   margin: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.4);
   overflow: hidden;
 }
 
@@ -363,9 +366,9 @@ strong {
   min-height: 2.875rem;
   padding: 0 22px;
   border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #06262b;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--on-ink);
   font-size: 0.90625rem;
   font-weight: 600;
   line-height: 1;
@@ -376,18 +379,18 @@ strong {
 }
 
 .button:hover {
-  background: var(--accent-hover);
-  color: #04262b;
+  background: #000;
+  color: var(--on-ink);
 }
 
 .button--ghost {
-  background: var(--surface);
-  border-color: var(--line);
+  background: transparent;
+  border-color: var(--line-strong);
   color: var(--text);
 }
 
 .button--ghost:hover {
-  background: var(--surface-2);
+  background: var(--bg-soft);
   border-color: var(--line-strong);
   color: var(--text);
 }
@@ -693,7 +696,7 @@ tbody th {
 
 .compare td:nth-child(2) {
   color: var(--text);
-  background: rgba(0, 188, 212, 0.03);
+  background: rgba(11, 107, 117, 0.045);
 }
 
 tbody tr:last-child th,
@@ -854,8 +857,8 @@ tbody tr:last-child td {
   align-items: center;
   padding: 40px;
   border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--surface-2);
+  border-radius: var(--radius-lg);
+  background: var(--bg-soft);
 }
 
 .cta-band h2 {
