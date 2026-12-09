@@ -295,7 +295,17 @@ Worker の 8787 番へプロキシします）。`frontend/dist` が無い場合
 
 ## バージョン
 
-アプリのバージョンはルートの `package.json` の `version` を唯一の情報源とし、[Semantic Versioning](https://semver.org/lang/ja/) で管理します。最初の明示的なバージョンは `1.0.0`（2026-12-10）。不具合修正は patch、後方互換の機能追加は minor、互換性を壊す変更は major を上げます。フィードバックには送信時のバージョンが `context.version` として付き、Discord では「バージョン」フィールドに表示されます。
+アプリのバージョンはルートの `package.json` の `version` を唯一の情報源とし、[Semantic Versioning](https://semver.org/lang/ja/) で管理します。最初の明示的なバージョンは `1.0.0`（2026-12-10）。フィードバックには送信時のバージョンが `context.version` として付き、Discord では「バージョン」フィールドに表示されます。
+
+**機能追加や不具合修正を行ったら、同じコミットで必ずバージョンを上げてください。** 目安は次のとおりです。
+
+| 変更 | 上げる桁 | コマンド例 |
+|------|----------|------------|
+| 不具合修正（互換性に影響しない） | patch | `npm version patch --no-git-tag-version` |
+| 後方互換の機能追加 | minor | `npm version minor --no-git-tag-version` |
+| 互換性を壊す変更 | major | `npm version major --no-git-tag-version` |
+
+`npm version` はルートの `package.json` と `package-lock.json` を更新します。`--no-git-tag-version` を付けるとコミットとタグを作らないため、機能追加・修正のコミットにそのまま含められます。ドキュメント・テスト・CI・リファクタリングだけの変更では、利用者に影響しない限り上げる必要はありません。バージョンは `frontend/src/lib/appVersion.ts` 経由で画面と送信内容に反映されます。
 
 ## ライセンス・帰属（商用利用について）
 
