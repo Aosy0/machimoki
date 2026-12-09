@@ -24,6 +24,11 @@ export function useIsCompactLayout(): boolean {
   return useMediaQuery('(max-width: 1023px)')
 }
 
+/** 幅の狭いスマホか。ヘッダーのタブ名を詰めて、常設ボタンの場所を空ける。 */
+export function useIsNarrowLayout(): boolean {
+  return useMediaQuery('(max-width: 479px)')
+}
+
 /** タッチ主体の端末か。タップ領域・ヒント・ハンドルサイズに使う。 */
 export function useHasCoarsePointer(): boolean {
   return useMediaQuery('(pointer: coarse)')

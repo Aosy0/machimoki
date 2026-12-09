@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import Preview3D, { DEFAULT_BUILDING_COLOR, type SceneLoadState } from './components/Preview3D'
 import ParameterPanel from './components/ParameterPanel'
@@ -39,7 +39,7 @@ import {
   useMapLibreRectangleSelection,
   type MapInteractionMode,
 } from './hooks/useMapLibreRectangleSelection'
-import { useHasCoarsePointer, useIsCompactLayout } from './hooks/useMediaQuery'
+import { useHasCoarsePointer, useIsCompactLayout, useIsNarrowLayout } from './hooks/useMediaQuery'
 import { usePreviewQuality } from './hooks/usePreviewQuality'
 import type { ShadowLevel } from './lib/previewQuality'
 import type { SelectionBounds } from './lib/selectionBounds'
@@ -72,11 +72,13 @@ import { computeModelDimensions } from './lib/selectionBounds'
 import { omitAdvancedParameters } from './lib/parameterPersistence'
 
 type Tab = 'map' | 'preview'
+type HeaderPanel = 'help' | 'feedback'
 
-// タブの並び順・表示名・対応するパネルID（ARIA の参照に使う）
+// タブの並び順・表示名・対応するパネルID（ARIA の参照に使う）。
+// shortLabel は幅の狭いスマホでだけ使い、ヘッダーに常設ボタンの場所を空ける。
 const TABS = [
-  { id: 'map', label: '範囲選択', panelId: 'panel-map' },
-  { id: 'preview', label: '3Dプレビュー', panelId: 'panel-preview' },
+  { id: 'map', label: '範囲選択', shortLabel: '範囲', panelId: 'panel-map' },
+  { id: 'preview', label: '3Dプレビュー', shortLabel: '3D', panelId: 'panel-preview' },
 ] as const
 
 // リロードで選択範囲・設定・タブが失われないよう localStorage に保存する。
@@ -224,6 +226,7 @@ function App() {
   const [mapLibreMap, setMapLibreMap] = useState<MapLibreMap | null>(null)
   const [mapFailed, setMapFailed] = useState(false)
   const isCompact = useIsCompactLayout()
+  const isNarrow = useIsNarrowLayout()
   const hasCoarsePointer = useHasCoarsePointer()
   const [mapMode, setMapMode] = useState<MapInteractionMode>('move')
   const previewQuality = usePreviewQuality()
@@ -274,7 +277,7 @@ function App() {
   // ピックUIは廃止したため常に空。エクスポート引数の形は維持する。
   const [pickPoints] = useState<PickPoint[]>([])
   const [excludedBuildingIds, setExcludedBuildingIds] = useState<string[]>([])
-  const [helpOpen, setHelpOpen] = useState(false)
+  const [headerPanel, setHeaderPanel] = useState<HeaderPanel | null>(null)
   const [pipelineState, setPipelineState] = useState<PipelineState>({
     phase: 'idle',
     progress: 0,
@@ -1068,14 +1071,15 @@ function App() {
     setMapFailed(true)
   }, [])
 
-  const closeHelp = useCallback(() => setHelpOpen(false), [])
-  const toggleHelp = useCallback(() => {
+  const closeHeaderPanel = useCallback(() => setHeaderPanel(null), [])
+  // ヘッダーのフィードバック／ヘルプは同じ場所に1つだけ出す。
+  const toggleHeaderPanel = useCallback((panel: HeaderPanel) => {
     setMapSheet(null)
-    setHelpOpen((prev) => !prev)
+    setHeaderPanel((current) => (current === panel ? null : panel))
   }, [])
-  // タブ切替時にヘルプを閉じる（別画面の内容が一瞬出ないように）。
+  // タブ切替時にヘッダーのパネルを閉じる（別画面の内容が一瞬出ないように）。
   const handleTabChange = useCallback((tab: Tab) => {
-    setHelpOpen(false)
+    setHeaderPanel(null)
     setActiveTab(tab)
     if (tab === 'preview') setPreviewMounted(true)
   }, [])
@@ -1239,6 +1243,23 @@ function App() {
         pipelineState.phase !== 'complete' &&
         pipelineState.phase !== 'error'))
 
+  // ヘッダー右端のフィードバック／ヘルプで同じ見た目を使う。
+  const headerIconButtonStyle = (active: boolean): CSSProperties => ({
+    width: isCompact ? 44 : 32,
+    height: isCompact ? 44 : 32,
+    borderRadius: 'var(--radius-control)',
+    border: '1px solid var(--border-strong)',
+    background: active ? 'var(--border)' : 'transparent',
+    color: active ? 'var(--text)' : 'var(--text-dim)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 0,
+    flexShrink: 0,
+    transition: 'background-color 120ms ease, color 120ms ease',
+  })
+
   return (
     <div className="app-root">
       {/* Tab bar with app name */}
@@ -1282,7 +1303,7 @@ function App() {
           )}
         </h1>
         <div role="tablist" aria-label="表示モード" style={{ display: 'flex', flexShrink: 0 }}>
-          {TABS.map(({ id, label, panelId }) => (
+          {TABS.map(({ id, label, shortLabel, panelId }) => (
             <button
               key={id}
               ref={(node) => {
@@ -1293,6 +1314,7 @@ function App() {
               id={`tab-${id}`}
               aria-selected={activeTab === id}
               aria-controls={panelId}
+              aria-label={label}
               tabIndex={activeTab === id ? 0 : -1}
               onClick={() => handleTabChange(id)}
               onKeyDown={(event) => handleTabKeyDown(event, id)}
@@ -1311,37 +1333,44 @@ function App() {
                 flexShrink: 0,
               }}
             >
-              {label}
+              {isNarrow ? shortLabel : label}
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          data-testid="help-trigger"
-          aria-label="ヘルプ"
-          aria-expanded={helpOpen}
-          aria-controls={helpOpen ? 'help-detail' : undefined}
-          onClick={toggleHelp}
+        <div
           style={{
             marginLeft: 'auto',
             marginRight: isCompact ? 8 : 12,
-            width: isCompact ? 44 : 32,
-            height: isCompact ? 44 : 32,
-            borderRadius: 'var(--radius-control)',
-            border: '1px solid var(--border-strong)',
-            background: helpOpen ? 'var(--border)' : 'transparent',
-            color: helpOpen ? 'var(--text)' : 'var(--text-dim)',
-            cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
+            gap: isCompact ? 4 : 6,
             flexShrink: 0,
-            transition: 'background-color 120ms ease, color 120ms ease',
           }}
         >
-          <Icon name="help" size={16} />
-        </button>
+          <button
+            type="button"
+            data-testid="feedback-trigger"
+            aria-label="フィードバック"
+            title="フィードバックを送る"
+            aria-expanded={headerPanel === 'feedback'}
+            aria-controls={headerPanel === 'feedback' ? 'feedback-detail' : undefined}
+            onClick={() => toggleHeaderPanel('feedback')}
+            style={headerIconButtonStyle(headerPanel === 'feedback')}
+          >
+            <Icon name="feedback" size={16} />
+          </button>
+          <button
+            type="button"
+            data-testid="help-trigger"
+            aria-label="ヘルプ"
+            aria-expanded={headerPanel === 'help'}
+            aria-controls={headerPanel === 'help' ? 'help-detail' : undefined}
+            onClick={() => toggleHeaderPanel('help')}
+            style={headerIconButtonStyle(headerPanel === 'help')}
+          >
+            <Icon name="help" size={16} />
+          </button>
+        </div>
       </header>
 
       {/* Selection bounds bar */}
@@ -1538,7 +1567,12 @@ function App() {
               />
             </div>
           )}
-          <HelpDetail mode="map" isOpen={helpOpen && activeTab === 'map'} onClose={closeHelp} />
+          <HelpDetail
+            mode="map"
+            view={headerPanel ?? 'help'}
+            isOpen={headerPanel !== null && activeTab === 'map'}
+            onClose={closeHeaderPanel}
+          />
         </div>
         <div
           id="panel-preview"
@@ -1880,8 +1914,9 @@ function App() {
             )}
             <HelpDetail
               mode="preview"
-              isOpen={helpOpen && activeTab === 'preview'}
-              onClose={closeHelp}
+              view={headerPanel ?? 'help'}
+              isOpen={headerPanel !== null && activeTab === 'preview'}
+              onClose={closeHeaderPanel}
             />
           </div>
           {!isCompact && !engravingMode && (

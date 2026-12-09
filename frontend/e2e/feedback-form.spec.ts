@@ -68,3 +68,36 @@ test('送信に失敗したら入力内容を残してエラーを出す', async
   await expect(page.getByRole('alert')).toHaveText('ただいまフィードバックを受け付けられません。')
   await expect(message).toHaveValue('再現手順: 地図で範囲を選択し、プレビューを開く。')
 })
+
+test('ヘッダーのフィードバックボタンで専用パネルを開ける', async ({ page }) => {
+  const trigger = page.getByTestId('feedback-trigger')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await trigger.click()
+
+  const panel = page.getByTestId('feedback-detail')
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('フィードバック')
+  await expect(panel.getByText('操作方法')).toHaveCount(0)
+  await expect(page.getByTestId('feedback-form')).toBeVisible()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+  await page.getByTestId('help-trigger').click()
+  await expect(panel).toBeHidden()
+  await expect(page.getByTestId('help-detail')).toBeVisible()
+})
+
+test('3Dプレビューでもヘッダーからフィードバックを送れる', async ({ page }) => {
+  let posted: unknown = null
+  await page.route('**/api/feedback', async (route) => {
+    posted = route.request().postDataJSON()
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
+  })
+
+  await page.getByRole('tab', { name: '3Dプレビュー' }).click()
+  await page.getByTestId('feedback-trigger').click()
+  await page.getByTestId('feedback-message').fill('プレビューからです。')
+  await page.getByTestId('feedback-submit').click()
+
+  await expect(page.getByText('送信しました。ありがとうございます。')).toBeVisible()
+  expect(posted).toMatchObject({ message: 'プレビューからです。', context: { mode: 'preview' } })
+})

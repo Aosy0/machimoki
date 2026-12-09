@@ -256,7 +256,7 @@ curl -X POST http://localhost:3000/api/export \
 
 ## フィードバックの送信先（運用者向け）
 
-アプリのヘルプにある「フィードバック」は `POST /api/feedback` に送られ、Worker が
+アプリのヘッダーにある「フィードバック」ボタンは `POST /api/feedback` に送られ、Worker が
 `FEEDBACK_ENDPOINT` の送信先へ転送します。送信先はフロントエンドに含まれないため、
 どこへ送るかを変えてもUIは変わりません。
 

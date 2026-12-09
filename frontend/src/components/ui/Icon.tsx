@@ -3,6 +3,7 @@ import type { CSSProperties, ReactElement } from 'react'
 /** 線アイコン。16px・stroke 1.5・currentColor で統一する。 */
 export type IconName =
   | 'help'
+  | 'feedback'
   | 'close'
   | 'plus'
   | 'minus'
@@ -33,6 +34,15 @@ const glyphs: Record<IconName, ReactElement> = {
       <circle cx="8" cy="8" r="6.25" {...stroke} />
       <path d="M6.3 6.15a1.85 1.85 0 1 1 2.35 1.78c-.45.16-.65.5-.65 1v.35" {...stroke} />
       <circle cx="8" cy="11.5" r="0.85" fill="currentColor" />
+    </>
+  ),
+  feedback: (
+    <>
+      <path
+        d="M3.25 2.75h9.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5l-2.5 2v-2H3.25a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"
+        {...stroke}
+      />
+      <path d="M5.25 6h5.5M5.25 8.25h3.5" {...stroke} />
     </>
   ),
   close: <path d="M4.5 4.5l7 7m0-7l-7 7" {...stroke} />,

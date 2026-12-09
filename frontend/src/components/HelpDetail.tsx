@@ -5,6 +5,8 @@ import { useHasCoarsePointer, useIsCompactLayout } from '../hooks/useMediaQuery'
 
 interface HelpDetailProps {
   mode: 'map' | 'preview'
+  /** 'feedback' はヘッダーのフィードバックボタンから開く専用表示。 */
+  view?: 'help' | 'feedback'
   isOpen: boolean
   onClose: () => void
 }
@@ -110,11 +112,17 @@ const effectStyle: CSSProperties = {
 
 /**
  * 地図・プレビュー共通のヘルプ詳細。下部ヒントのボタンとヘッダーの「?」から
- * 同じ表示面を開く。モバイルではモードバーの上にボトムシートとして出す。
+ * 同じ表示面を開く。view='feedback' はヘッダーのフィードバックボタン用で、
+ * フォームだけを出す。モバイルではモードバーの上にボトムシートとして出す。
  */
-export default function HelpDetail({ mode, isOpen, onClose }: HelpDetailProps) {
+export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: HelpDetailProps) {
   const isCompact = useIsCompactLayout()
   const hasCoarsePointer = useHasCoarsePointer()
+  const isFeedback = view === 'feedback'
+  const panelId = isFeedback ? 'feedback-detail' : 'help-detail'
+  const titleId = isFeedback ? 'feedback-detail-title' : 'help-detail-title'
+  const bodyTestId = isFeedback ? 'feedback-detail-body' : 'help-detail-body'
+  const closeTestId = isFeedback ? 'feedback-detail-close' : 'help-detail-close'
   const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -175,11 +183,11 @@ export default function HelpDetail({ mode, isOpen, onClose }: HelpDetailProps) {
 
   return (
     <div
-      id="help-detail"
-      data-testid="help-detail"
+      id={panelId}
+      data-testid={panelId}
       role="dialog"
       aria-modal="false"
-      aria-labelledby="help-detail-title"
+      aria-labelledby={titleId}
       style={containerStyle}
     >
       <div
@@ -193,16 +201,16 @@ export default function HelpDetail({ mode, isOpen, onClose }: HelpDetailProps) {
           flexShrink: 0,
         }}
       >
-        <h2 id="help-detail-title" style={{ margin: 0, fontSize: 16, fontWeight: 500 }}>
-          操作方法
+        <h2 id={titleId} style={{ margin: 0, fontSize: 16, fontWeight: 500 }}>
+          {isFeedback ? 'フィードバック' : '操作方法'}
         </h2>
         <button
           ref={closeRef}
           type="button"
           className="help-detail-close"
           onClick={onClose}
-          aria-label="操作方法を閉じる"
-          data-testid="help-detail-close"
+          aria-label={isFeedback ? 'フィードバックを閉じる' : '操作方法を閉じる'}
+          data-testid={closeTestId}
         >
           <Icon name="close" size={16} />
         </button>
@@ -210,7 +218,7 @@ export default function HelpDetail({ mode, isOpen, onClose }: HelpDetailProps) {
 
       <div
         className="help-detail-body"
-        data-testid="help-detail-body"
+        data-testid={bodyTestId}
         style={{
           padding: '12px 16px 16px',
           overflowY: 'auto',
@@ -221,41 +229,47 @@ export default function HelpDetail({ mode, isOpen, onClose }: HelpDetailProps) {
           lineHeight: 1.7,
         }}
       >
-        <section>
-          <h3 style={sectionTitleStyle}>操作</h3>
-          <div style={controlsStyle}>
-            {controls.map((row, index) => (
-              <Fragment key={index}>
-                <div style={actionStyle}>{row.action}</div>
-                <div style={effectStyle}>{row.effect}</div>
-              </Fragment>
-            ))}
-          </div>
-        </section>
+        {isFeedback ? (
+          <FeedbackForm mode={mode} showTitle={false} />
+        ) : (
+          <>
+            <section>
+              <h3 style={sectionTitleStyle}>操作</h3>
+              <div style={controlsStyle}>
+                {controls.map((row, index) => (
+                  <Fragment key={index}>
+                    <div style={actionStyle}>{row.action}</div>
+                    <div style={effectStyle}>{row.effect}</div>
+                  </Fragment>
+                ))}
+              </div>
+            </section>
 
-        <section style={{ marginTop: '16px' }}>
-          <h3 style={sectionTitleStyle}>書き出し</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <div>初期スケールは最大辺 150 mm</div>
-            <div>3MF は色を保持（STL は不可）</div>
-            <div>地形を含めないと刻印できない</div>
-          </div>
-          <p style={{ margin: '12px 0 0' }}>
-            <a href="/guide/" target="_blank" rel="noreferrer">
-              3Dプリントの手順ガイド
-            </a>
-            {' / '}
-            <a href="/faq/" target="_blank" rel="noreferrer">
-              よくある質問
-            </a>
-            {' / '}
-            <a href="/plateau-3dprint/" target="_blank" rel="noreferrer">
-              このサイトについて
-            </a>
-          </p>
-        </section>
+            <section style={{ marginTop: '16px' }}>
+              <h3 style={sectionTitleStyle}>書き出し</h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div>初期スケールは最大辺 150 mm</div>
+                <div>3MF は色を保持（STL は不可）</div>
+                <div>地形を含めないと刻印できない</div>
+              </div>
+              <p style={{ margin: '12px 0 0' }}>
+                <a href="/guide/" target="_blank" rel="noreferrer">
+                  3Dプリントの手順ガイド
+                </a>
+                {' / '}
+                <a href="/faq/" target="_blank" rel="noreferrer">
+                  よくある質問
+                </a>
+                {' / '}
+                <a href="/plateau-3dprint/" target="_blank" rel="noreferrer">
+                  このサイトについて
+                </a>
+              </p>
+            </section>
 
-        <FeedbackForm mode={mode} />
+            <FeedbackForm mode={mode} />
+          </>
+        )}
       </div>
     </div>
   )

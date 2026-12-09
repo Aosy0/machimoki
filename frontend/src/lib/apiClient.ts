@@ -56,7 +56,7 @@ export async function validateModel(file: File): Promise<ValidationResult> {
   return res.json()
 }
 
-/** ヘルプ内のフィードバックを送る。送信先は Worker 側の設定で決まる。 */
+/** ヘッダーのフィードバックフォームを送る。送信先は Worker 側の設定で決まる。 */
 export async function sendFeedback(input: FeedbackInput, images: File[] = []): Promise<void> {
   let res: Response
   try {

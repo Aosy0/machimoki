@@ -31,6 +31,8 @@ type SendStatus = 'idle' | 'sending' | 'sent'
 
 interface FeedbackFormProps {
   mode: 'map' | 'preview'
+  /** 専用パネルではパネル側の見出しに任せ、フォーム内の見出しを出さない。 */
+  showTitle?: boolean
 }
 
 const titleStyle = {
@@ -58,7 +60,7 @@ const labelStyle = {
   color: 'var(--text-dim)',
 }
 
-export function FeedbackForm({ mode }: FeedbackFormProps) {
+export function FeedbackForm({ mode, showTitle = true }: FeedbackFormProps) {
   const [message, setMessage] = useState('')
   const [email, setEmail] = useState('')
   const [website, setWebsite] = useState('')
@@ -138,8 +140,8 @@ export function FeedbackForm({ mode }: FeedbackFormProps) {
   }
 
   return (
-    <section style={{ marginTop: '16px' }}>
-      <h3 style={titleStyle}>フィードバック</h3>
+    <section style={{ marginTop: showTitle ? '16px' : 0 }}>
+      {showTitle ? <h3 style={titleStyle}>フィードバック</h3> : null}
       <form onSubmit={handleSubmit} noValidate data-testid="feedback-form">
         <p style={{ margin: '0 0 8px', color: 'var(--text-dim)' }}>
           不具合や要望があれば教えてください。内容と画像はこのサイトのサーバーに保存されず、開発者に届きます。
