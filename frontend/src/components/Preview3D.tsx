@@ -724,6 +724,8 @@ interface Preview3DProps {
   quality: PreviewQualityProfile
   lod: Lod
   onPipelineStateChange?: (state: PipelineState) => void
+  /** ベースプレビューの表示準備ができたか（選択ポップアップのボタン用）。 */
+  onPreviewReadyChange?: (ready: boolean) => void
   showTerrainImagery?: boolean
   terrainThickness?: number
   flattenBottom?: boolean
@@ -834,6 +836,7 @@ export default function Preview3D({
   quality,
   lod,
   onPipelineStateChange,
+  onPreviewReadyChange,
   showTerrainImagery = false,
   terrainThickness = 10,
   flattenBottom = true,
@@ -1042,6 +1045,8 @@ export default function Preview3D({
   const applyPresetViewRef = useRef<
     ((headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean }) => void) | null
   >(null)
+  // 真上視点から既定の斜め視点へアニメーションする（Appのボタン用）。
+  const flyToOverviewRef = useRef<((durationSec?: number) => boolean) | null>(null)
   // 刻印面ビュー（最新クロージャを window API から呼ぶための ref）。
   const viewEngravingFaceRef = useRef<((face: EngravingFace) => boolean) | null>(null)
   // 直近に適用した刻印面（動作確認用。完成形状が非表示になったら null に戻す）。
@@ -1629,9 +1634,54 @@ export default function Preview3D({
     [selectionBounds],
   )
 
+  const flyToOverview = useCallback(
+    (durationSec = 0.8) => {
+      const viewer = viewerRef.current
+      const bounds = selectionBounds
+      if (!viewer || !bounds) return false
+      const flyLon = (bounds.west + bounds.east) / 2
+      const flyLat = (bounds.south + bounds.north) / 2
+      const widthMeters =
+        CesiumMath.toRadians(bounds.east - bounds.west) *
+        6371000 *
+        Math.cos(CesiumMath.toRadians(flyLat))
+      const heightMeters = CesiumMath.toRadians(bounds.north - bounds.south) * 6371000
+      const range = Math.max(Math.max(widthMeters, heightMeters) * 2.4, 300)
+      cameraFramedForRef.current = bounds
+      const sphere = terrainBoundingSphereRef.current
+      if (sphere) {
+        viewer.camera.flyToBoundingSphere(sphere, {
+          duration: durationSec,
+          offset: new HeadingPitchRange(CesiumMath.toRadians(35), CesiumMath.toRadians(-45), range),
+        })
+      } else {
+        viewer.camera.flyTo({
+          destination: Cartesian3.fromDegrees(flyLon, flyLat, range),
+          orientation: {
+            heading: CesiumMath.toRadians(35),
+            pitch: CesiumMath.toRadians(-45),
+            roll: 0,
+          },
+          duration: durationSec,
+        })
+      }
+      viewer.scene.requestRender()
+      try {
+        window.dispatchEvent(
+          new CustomEvent('preview:viewChange', {
+            detail: { headingDeg: 35, pitchDeg: -45, opts: { fly: true } },
+          }),
+        )
+      } catch {}
+      return true
+    },
+    [selectionBounds],
+  )
+
   void PerspectiveFrustum
   toggleProjectionRef.current = toggleProjection
   applyPresetViewRef.current = applyPresetView
+  flyToOverviewRef.current = flyToOverview
 
   // 表示リセット: カメラがモデル画面外へ飛んだときに既定の斜め視点へ戻す。
   // 最終形状/断面の表示中は完成メッシュのバウンディングスフィアへ合わせる。
@@ -1664,6 +1714,7 @@ export default function Preview3D({
       toggleProjection: () => toggleProjectionRef.current?.(),
       setView: (headingDeg: number, pitchDeg: number, opts?: any) =>
         applyPresetViewRef.current?.(headingDeg, pitchDeg, opts),
+      flyToOverview: (durationSec?: number) => flyToOverviewRef.current?.(durationSec) ?? false,
       getProjection: () => (isOrthographicRef.current ? 'orthographic' : 'perspective'),
       isOrthographic: () => isOrthographicRef.current,
       // 動作確認用: 完成形状表示中に指定面の正面へカメラを向ける。
@@ -1858,6 +1909,7 @@ export default function Preview3D({
       toggleProjection: () => toggleProjectionRef.current?.(),
       setView: (headingDeg: number, pitchDeg: number, opts?: any) =>
         applyPresetViewRef.current?.(headingDeg, pitchDeg, opts),
+      flyToOverview: (durationSec?: number) => flyToOverviewRef.current?.(durationSec) ?? false,
       getProjection: () => (isOrthographicRef.current ? 'orthographic' : 'perspective'),
       isOrthographic: () => isOrthographicRef.current,
       // 動作確認用: 完成形状表示中に指定面の正面へカメラを向ける。
@@ -2073,10 +2125,13 @@ export default function Preview3D({
       // ベースは非表示のまま最終形状を表示し続ける。生成ウォッチャーが
       // 準備完了待ちで止まらないよう、準備完了扱いを維持する。
       baseReadyRef.current = true
+      onPreviewReadyChange?.(true)
       return
     }
     // 実際にベースを再構築するので、後回しフラグを解除する。
     deferredBasePreviewRef.current = false
+    // ここから作り直すため、選択ポップアップのボタンは準備中へ戻す。
+    onPreviewReadyChange?.(false)
 
     for (const ts of tilesetsRef.current) {
       if (tileLoadHandlerRef.current) {
@@ -2927,6 +2982,7 @@ export default function Preview3D({
           cameraFramedForRef.current = bounds
         }
 
+        onPreviewReadyChange?.(true)
         onPipelineStateChange?.({
           phase: 'complete',
           progress: 100,
@@ -2975,6 +3031,7 @@ export default function Preview3D({
             message: '地形データの一部を取得できないため地球儀を表示中',
             error: null,
           })
+          onPreviewReadyChange?.(true)
           // フォールバック表示でも準備完了とし、最終形状の自動生成を開始できる。
           baseReadyRef.current = true
           return
@@ -2989,6 +3046,7 @@ export default function Preview3D({
           message,
           error: message,
         })
+        onPreviewReadyChange?.(true)
         // 失敗時も準備完了とし、最終形状の生成（独自のエラー表示あり）に進める。
         baseReadyRef.current = true
       }
@@ -3013,6 +3071,7 @@ export default function Preview3D({
     selectionBounds,
     lod,
     onPipelineStateChange,
+    onPreviewReadyChange,
     terrainProvider,
     terrainError,
     includeTerrain,

@@ -20,20 +20,65 @@ interface MapSelectionInfoOverlayProps {
   onClear: () => void
   /** 選択範囲を3Dプレビューで開く。 */
   onOpenPreview: () => void
+  /** 3Dプレビューの準備ができ、ボタンを押せるか。 */
+  previewReady: boolean
 }
 
 interface OverlayNodes {
   widthValue: HTMLSpanElement
   depthValue: HTMLSpanElement
   scaleValue: HTMLSpanElement
+  previewButton: HTMLButtonElement
 }
 
 const MONO_FONT = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace'
+
+/** 画面座標から得た地理座標が、その選択矩形の内側（辺上を含む）か。 */
+function isInsideBounds(bounds: SelectionBounds, lng: number, lat: number): boolean {
+  const eps = 1e-9
+  return (
+    lng >= bounds.west - eps &&
+    lng <= bounds.east + eps &&
+    lat >= bounds.south - eps &&
+    lat <= bounds.north + eps
+  )
+}
+
+/** 準備中→準備完了の見た目を切り替える。完了時だけ一度だけ軽く弾ませる。 */
+function applyPreviewButtonState(
+  button: HTMLButtonElement,
+  ready: boolean,
+  animate: boolean,
+): void {
+  const wasReady = button.dataset.ready === 'true'
+  button.dataset.ready = ready ? 'true' : 'false'
+  button.disabled = !ready
+  button.textContent = ready ? '3Dプレビュー' : '準備中...'
+  button.setAttribute('aria-busy', ready ? 'false' : 'true')
+  button.setAttribute('aria-label', ready ? '3Dプレビューを開く' : '3Dプレビューを準備中')
+  button.style.cursor = ready ? 'pointer' : 'default'
+  button.style.color = ready ? 'var(--accent-ink)' : 'var(--text-dim)'
+  button.style.background = ready ? 'var(--accent)' : 'var(--surface)'
+  button.style.border = ready ? 'none' : '1px solid var(--border-strong)'
+  button.style.opacity = ready ? '1' : '0.9'
+  if (!animate || !ready || wasReady) return
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  if (typeof button.animate !== 'function') return
+  button.animate(
+    [
+      { transform: 'scale(0.94)', filter: 'brightness(1.5)' },
+      { transform: 'scale(1.06)', filter: 'brightness(1.15)', offset: 0.55 },
+      { transform: 'scale(1)', filter: 'brightness(1)' },
+    ],
+    { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+  )
+}
 
 /** 選択範囲の情報と操作を組み立てる（地図操作を塞がないよう pointer-events は none）。 */
 function buildPanel(
   onClear: () => void,
   onOpenPreview: () => void,
+  previewReady: boolean,
 ): { element: HTMLDivElement; nodes: OverlayNodes } {
   const element = document.createElement('div')
   element.dataset.testid = 'map-selection-info'
@@ -101,22 +146,19 @@ function buildPanel(
   const previewButton = document.createElement('button')
   previewButton.type = 'button'
   previewButton.dataset.testid = 'map-selection-preview'
-  previewButton.textContent = '3Dプレビュー'
   previewButton.style.pointerEvents = 'auto'
-  previewButton.style.cursor = 'pointer'
   previewButton.style.minHeight = '32px'
   previewButton.style.padding = '0 12px'
   previewButton.style.fontSize = '12px'
   previewButton.style.fontWeight = '500'
-  previewButton.style.color = 'var(--accent-ink)'
-  previewButton.style.background = 'var(--accent)'
-  previewButton.style.border = 'none'
   previewButton.style.borderRadius = 'var(--radius-control)'
+  previewButton.style.transition = 'color 160ms ease, background 160ms ease, opacity 160ms ease'
   previewButton.addEventListener('click', (e) => {
     // 地図側のクリック処理へ伝播させない。
     e.stopPropagation()
     onOpenPreview()
   })
+  applyPreviewButtonState(previewButton, previewReady, false)
   const actions = document.createElement('div')
   actions.style.display = 'flex'
   actions.style.alignSelf = 'flex-end'
@@ -127,7 +169,12 @@ function buildPanel(
   element.append(width.row, depth.row, divider, scaleRow.row, actions)
   return {
     element,
-    nodes: { widthValue: width.value, depthValue: depth.value, scaleValue: scaleRow.value },
+    nodes: {
+      widthValue: width.value,
+      depthValue: depth.value,
+      scaleValue: scaleRow.value,
+      previewButton,
+    },
   }
 }
 
@@ -144,6 +191,7 @@ export default function MapSelectionInfoOverlay({
   previewRef,
   onClear,
   onOpenPreview,
+  previewReady,
 }: MapSelectionInfoOverlayProps) {
   const markerRef = useRef<MapLibreMarker | null>(null)
   const attachedMapRef = useRef<MapLibreMap | null>(null)
@@ -151,6 +199,10 @@ export default function MapSelectionInfoOverlay({
   const elementRef = useRef<HTMLDivElement | null>(null)
   // move/resize 時に再配置するための「最後に適用した bounds」。
   const lastAppliedBoundsRef = useRef<SelectionBounds | null>(null)
+  // 選択確定時のカーソル位置。パネルをその右下へ出すために使う。
+  const cursorAnchorRef = useRef<{ lng: number; lat: number } | null>(null)
+  // 準備完了状態は Marker 再構築時にも最新値を渡す。
+  const previewReadyRef = useRef(previewReady)
   const isCompact = useIsCompactLayout()
 
   // Marker は map 差し替え時しか再構築されないため、最新のコールバックを ref 経由で読む。
@@ -173,7 +225,6 @@ export default function MapSelectionInfoOverlay({
       const element = elementRef.current
       if (!map || !target || !marker || !element) return
       try {
-        const nw = map.project([target.west, target.north])
         const container = map.getContainer()
         const pad = 12
         // スマホでは検索ボックスの下へ逃がす（検索ボックスは地図上部に重なる）。
@@ -184,8 +235,21 @@ export default function MapSelectionInfoOverlay({
         const reservedRight = isCompact ? pad : 268
         const maxX = Math.max(pad, container.clientWidth - element.offsetWidth - reservedRight)
         const maxY = Math.max(pad, container.clientHeight - element.offsetHeight - pad)
-        const x = Math.min(Math.max(nw.x, pad), maxX)
-        const y = Math.min(Math.max(nw.y - gap - element.offsetHeight, padTop), maxY)
+        const anchor = cursorAnchorRef.current
+        let rawX: number
+        let rawY: number
+        if (anchor && isInsideBounds(target, anchor.lng, anchor.lat)) {
+          // 確定直後は最後に押した位置の右下へ。矩形の外側に出る場合はクランプする。
+          const cursor = map.project([anchor.lng, anchor.lat])
+          rawX = cursor.x + gap
+          rawY = cursor.y + gap
+        } else {
+          const nw = map.project([target.west, target.north])
+          rawX = nw.x
+          rawY = nw.y - gap - element.offsetHeight
+        }
+        const x = Math.min(Math.max(rawX, pad), maxX)
+        const y = Math.min(Math.max(rawY, padTop), maxY)
         marker.setLngLat(map.unproject([x, y]))
       } catch {
         /* 位置更新の失敗は無視（次回更新で再試行） */
@@ -213,7 +277,7 @@ export default function MapSelectionInfoOverlay({
       // map が差し替わったら作り直し、それ以外は使い回してテキストだけ更新する。
       if (!markerRef.current || attachedMapRef.current !== map) {
         markerRef.current?.remove()
-        const { element, nodes } = buildPanel(onClear, handleOpenPreview)
+        const { element, nodes } = buildPanel(onClear, handleOpenPreview, previewReadyRef.current)
         nodesRef.current = nodes
         elementRef.current = element
         try {
@@ -252,6 +316,60 @@ export default function MapSelectionInfoOverlay({
   useEffect(() => {
     applyBounds(bounds, scale)
   }, [map, bounds, scale, applyBounds])
+
+  // 準備完了の表示を props に追従させる（false→true の瞬間だけ弾ませる）。
+  useEffect(() => {
+    const changed = previewReadyRef.current !== previewReady
+    previewReadyRef.current = previewReady
+    const button = nodesRef.current?.previewButton
+    if (!button) return
+    applyPreviewButtonState(button, previewReady, changed)
+  }, [previewReady])
+
+  // 選択の確定位置を覚えて、ポップアップをカーソルの右下へ出す。
+  // 選択フックの確定処理より先に座標を拾うため capture で監視する。
+  useEffect(() => {
+    if (!map) return
+    const canvas = map.getCanvas()
+    const clearAnchor = (): void => {
+      cursorAnchorRef.current = null
+    }
+    const captureAnchor = (event: PointerEvent | TouchEvent): void => {
+      let point: { clientX: number; clientY: number } | null = null
+      if ('changedTouches' in event) {
+        if (event.changedTouches.length !== 1) return
+        point = event.changedTouches[0] ?? null
+      } else {
+        point = event
+      }
+      if (!point) return
+      const rect = canvas.getBoundingClientRect()
+      const x = point.clientX - rect.left
+      const y = point.clientY - rect.top
+      if (x < 0 || y < 0 || x > rect.width || y > rect.height) return
+      const lngLat = map.unproject([x, y])
+      cursorAnchorRef.current = { lng: lngLat.lng, lat: lngLat.lat }
+      requestAnimationFrame(() => {
+        const last = lastAppliedBoundsRef.current
+        if (last) updatePosition(last)
+      })
+    }
+    canvas.addEventListener('pointerdown', clearAnchor, true)
+    canvas.addEventListener('pointerup', captureAnchor, true)
+    canvas.addEventListener('touchstart', clearAnchor, true)
+    canvas.addEventListener('touchend', captureAnchor, true)
+    // 地図を動かしたら、前の選択時のカーソル位置は使わない。
+    map.on('dragstart', clearAnchor)
+    map.on('zoomstart', clearAnchor)
+    return () => {
+      canvas.removeEventListener('pointerdown', clearAnchor, true)
+      canvas.removeEventListener('pointerup', captureAnchor, true)
+      canvas.removeEventListener('touchstart', clearAnchor, true)
+      canvas.removeEventListener('touchend', captureAnchor, true)
+      map.off('dragstart', clearAnchor)
+      map.off('zoomstart', clearAnchor)
+    }
+  }, [map, updatePosition])
 
   // pan/zoom/resize でクランプ位置を再計算する（プレビュー中も追従させる）。
   useEffect(() => {

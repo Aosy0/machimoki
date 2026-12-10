@@ -218,6 +218,8 @@ function coverageApiBase(): string {
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>(loadStoredTab)
   const [previewMounted, setPreviewMounted] = useState(activeTab === 'preview')
+  // 3Dプレビューのベース表示ができ、選択ポップアップのボタンを押せる状態か。
+  const [previewReady, setPreviewReady] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   // Preview3D の重い処理（最終形状・断面・中空シェル）が進行中か。
   const [previewBusy, setPreviewBusy] = useState(false)
@@ -392,12 +394,46 @@ function App() {
     mapMode,
   )
 
-  // 3Dプレビューは一度開いた後もマウントを維持するが、非アクティブ中の
-  // 選択変更では再読み込みしない（3Dタブに戻った時だけ最新範囲を反映する）。
+  // 3Dプレビューは一度開いた後もマウントを維持する。地図表示中は範囲変更の
+  // たびに読み直さず、少し待ってから最新範囲を反映する。
   const [previewBounds, setPreviewBounds] = useState<SelectionBounds | null>(null)
+  // 古い範囲の読み込みが遅れて完了しても、新しい選択の準備完了として扱わない。
+  const previewBoundsRef = useRef<SelectionBounds | null>(null)
+  previewBoundsRef.current = previewBounds
+  const latestSelectionBoundsRef = useRef<SelectionBounds | null>(selectionBounds)
+  latestSelectionBoundsRef.current = selectionBounds
+  const handlePreviewReadyChange = useCallback((ready: boolean) => {
+    if (ready && previewBoundsRef.current !== latestSelectionBoundsRef.current) return
+    setPreviewReady(ready)
+  }, [])
+  // 地図表示中に一度だけ真上視点へ合わせた範囲（ボタン押下時の遷移元）。
+  const preparedPreviewBoundsRef = useRef<SelectionBounds | null>(null)
+  // ポップアップのボタンから開いたときだけ、3D側で視点アニメーションを走らせる。
+  const flyOnPreviewRef = useRef(false)
   useEffect(() => {
-    if (activeTab === 'preview') setPreviewBounds(selectionBounds)
+    if (!selectionBounds) {
+      setPreviewBounds(null)
+      return
+    }
+    if (activeTab === 'preview') {
+      setPreviewBounds(selectionBounds)
+      return
+    }
+    const id = window.setTimeout(() => setPreviewBounds(selectionBounds), 250)
+    return () => window.clearTimeout(id)
   }, [activeTab, selectionBounds])
+
+  // 選択が変わった瞬間に準備完了を取り消し、古い範囲のボタンを押させない。
+  useEffect(() => {
+    setPreviewReady(false)
+  }, [selectionBounds])
+
+  // 最初の選択で3Dを裏マウントし、ボタンが押せるようになるまで先読みする。
+  useEffect(() => {
+    if (!selectionBounds || previewMounted) return
+    const id = window.setTimeout(() => setPreviewMounted(true), 250)
+    return () => window.clearTimeout(id)
+  }, [selectionBounds, previewMounted])
 
   // リロード後も選択範囲を復元する（プレビューが空に見えるのを防ぐ）。
   const restoredSelectionRef = useRef(false)
@@ -1085,9 +1121,11 @@ function App() {
   }, [])
   // 導線ボタンからタブを切り替える。押した要素が隠れるため、切替先のタブへフォーカスを移す。
   const handleOpenPreview = useCallback(() => {
+    if (!previewReady) return
+    flyOnPreviewRef.current = true
     handleTabChange('preview')
     tabRefs.current.preview?.focus()
-  }, [handleTabChange])
+  }, [handleTabChange, previewReady])
   const handleSelectOnMap = useCallback(() => {
     handleTabChange('map')
     tabRefs.current.map?.focus()
@@ -1147,6 +1185,41 @@ function App() {
     }
     return undefined
   }, [activeTab, mapLibreMap])
+
+  // 地図表示中のまま準備完了したら、一度だけ真上視点にしておく。
+  // ポップアップのボタンを押したときに斜め視点へ動かすための遷移元になる。
+  useEffect(() => {
+    if (!previewReady || !selectionBounds) return
+    if (preparedPreviewBoundsRef.current === selectionBounds) return
+    preparedPreviewBoundsRef.current = selectionBounds
+    if (activeTab === 'preview') return
+    const id = requestAnimationFrame(() => {
+      const controls = (
+        window as unknown as {
+          __previewControls?: {
+            setView?: (headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean }) => void
+          }
+        }
+      ).__previewControls
+      controls?.setView?.(0, -90, { useTop: true })
+    })
+    return () => cancelAnimationFrame(id)
+  }, [previewReady, selectionBounds, activeTab])
+
+  // ポップアップのボタンから開いたときだけ、真上から既定の斜め視点へ動かす。
+  useEffect(() => {
+    if (activeTab !== 'preview' || !flyOnPreviewRef.current) return
+    const id = requestAnimationFrame(() => {
+      flyOnPreviewRef.current = false
+      const controls = (
+        window as unknown as {
+          __previewControls?: { flyToOverview?: (durationSec?: number) => boolean }
+        }
+      ).__previewControls
+      controls?.flyToOverview?.(0.8)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [activeTab])
 
   useEffect(() => {
     if (!mapLibreMap || activeTab !== 'map') return
@@ -1425,6 +1498,7 @@ function App() {
             previewRef={selectionInfoPreviewRef}
             onClear={resetSelection}
             onOpenPreview={handleOpenPreview}
+            previewReady={previewReady}
           />
           {mapFailed && (
             <div
@@ -1581,7 +1655,11 @@ function App() {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: タブパネルもキーボードで到達できるようにする（Biome の誤検知）
           tabIndex={0}
           style={{
-            display: activeTab === 'preview' ? 'flex' : 'none',
+            // 地図表示中も裏でマウントして先読みする。visibility なら
+            // レイアウトサイズを保ったまま、操作と描画だけ止められる。
+            display: previewMounted ? 'flex' : 'none',
+            visibility: activeTab === 'preview' ? 'visible' : 'hidden',
+            pointerEvents: activeTab === 'preview' ? 'auto' : 'none',
             width: '100%',
             height: '100%',
             position: 'relative',
@@ -1629,6 +1707,7 @@ function App() {
                 quality={previewQuality.profile}
                 lod={parameters.lod}
                 onPipelineStateChange={setPipelineState}
+                onPreviewReadyChange={handlePreviewReadyChange}
                 showTerrainImagery={parameters.showTerrainImagery}
                 terrainThickness={parameters.terrainThickness}
                 flattenBottom={parameters.flattenBottom}
