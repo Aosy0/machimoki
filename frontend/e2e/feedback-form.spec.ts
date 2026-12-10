@@ -4,15 +4,15 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
 })
 
-test('ヘルプからフィードバックを送信できる', async ({ page }) => {
+test('ヘッダーのフィードバックボタンから送信できる', async ({ page }) => {
   let posted: unknown = null
   await page.route('**/api/feedback', async (route) => {
     posted = route.request().postDataJSON()
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
   })
 
-  await page.getByTestId('help-trigger').click()
-  await expect(page.getByTestId('help-detail-body')).toBeVisible()
+  await page.getByTestId('feedback-trigger').click()
+  await expect(page.getByTestId('feedback-detail-body')).toBeVisible()
 
   await page.getByTestId('feedback-message').fill('建物が欠けて見えます。')
   await page.getByTestId('feedback-email').fill('user@example.com')
@@ -39,7 +39,7 @@ test('画像を添付するとmultipartで送る', async ({ page }) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
   })
 
-  await page.getByTestId('help-trigger').click()
+  await page.getByTestId('feedback-trigger').click()
   await page.getByTestId('feedback-message').fill('スクリーンショットです。')
   await page.getByTestId('feedback-images').setInputFiles({
     name: 'shot.png',
@@ -63,7 +63,7 @@ test('送信に失敗したら入力内容を残してエラーを出す', async
     })
   })
 
-  await page.getByTestId('help-trigger').click()
+  await page.getByTestId('feedback-trigger').click()
   const message = page.getByTestId('feedback-message')
   await message.fill('再現手順: 地図で範囲を選択し、プレビューを開く。')
   await page.getByTestId('feedback-submit').click()
@@ -100,7 +100,9 @@ test('ヘッダーのフィードバックボタンで専用パネルを開け�
 
   await page.getByTestId('help-trigger').click()
   await expect(panel).toBeHidden()
-  await expect(page.getByTestId('help-detail')).toBeVisible()
+  const help = page.getByTestId('help-detail')
+  await expect(help).toBeVisible()
+  await expect(help.getByTestId('feedback-form')).toHaveCount(0)
 })
 
 test('3Dプレビューでもヘッダーからフィードバックを送れる', async ({ page }) => {

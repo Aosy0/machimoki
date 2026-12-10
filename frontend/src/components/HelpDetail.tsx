@@ -209,9 +209,16 @@ export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: Hel
           aria-label="最新版に更新"
           title="最新版に更新（再読み込み）"
           data-testid="app-update-trigger"
-          style={{ marginLeft: isFeedback ? 0 : 'auto' }}
+          style={{
+            width: 'auto',
+            gap: 4,
+            padding: '0 6px',
+            fontSize: 12,
+            marginLeft: isFeedback ? 0 : 'auto',
+          }}
         >
-          <Icon name="reset" size={16} />
+          <Icon name="reset" size={14} />
+          更新
         </button>
         <button
           ref={closeRef}
@@ -275,8 +282,6 @@ export default function HelpDetail({ mode, view = 'help', isOpen, onClose }: Hel
                 </a>
               </p>
             </section>
-
-            <FeedbackForm mode={mode} />
           </>
         )}
       </div>
