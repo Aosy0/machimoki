@@ -1,9 +1,27 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import cesium from 'vite-plugin-cesium'
 import { resolve, sep } from 'path'
 
 const codegraphPath = resolve(__dirname, '../.codegraph')
+
+// vite-plugin-cesium は /cesium/Cesium.js を head の先頭に同期スクリプトとして注入する。
+// 同期スクリプトは後ろにある manifest link の解析を止めるため、読み込み中の PWA インストール
+// 確認では「Page has no manifest <link> URL」になる。defer を付けて解析を止めないようにする。
+// ponytail: 生成タグの文字列置換。タグ形式が変わったら効かなくなるので、ビルド後の
+// dist/index.html に defer が付いていることを確認する。
+const deferCesiumScript: Plugin = {
+  name: 'defer-cesium-script',
+  enforce: 'post',
+  generateBundle(_options, bundle) {
+    const html = bundle['index.html']
+    if (html?.type !== 'asset' || typeof html.source !== 'string') return
+    html.source = html.source.replace(
+      '<script src="/cesium/Cesium.js"></script>',
+      '<script defer src="/cesium/Cesium.js"></script>',
+    )
+  },
+}
 
 export default defineConfig({
   envDir: '../',
@@ -13,6 +31,7 @@ export default defineConfig({
       cesiumBuildRootPath: resolve(__dirname, '../node_modules/cesium/Build'),
       cesiumBuildPath: resolve(__dirname, '../node_modules/cesium/Build/Cesium/'),
     }),
+    deferCesiumScript,
   ],
   define: {
     CESIUM_BASE_URL: JSON.stringify('/cesium'),
