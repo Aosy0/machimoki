@@ -6,7 +6,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-wasm.mjs",
     "dev": "tsx watch src/api/server.ts",
     "cli": "tsx src/cli/index.ts",
     "cli:coverage": "tsx src/cli/generateCoverage.ts",

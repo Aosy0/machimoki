@@ -22,6 +22,7 @@ import {
   splitConnectedComponents,
   weldVertices,
 } from './buildingCapper.js'
+import { getRustPreprocess } from './wasm/preprocess.js'
 import { detectSealedCavities } from './hollowCheck.js'
 import {
   createBox,
@@ -55,6 +56,23 @@ import {
 import { applyEngravingToManifold } from './engraving/pipeline.js'
 
 export const DEFAULT_SHELL_THICKNESS_MM = 1.6
+
+/**
+ * Weld and split buildings into connected components.
+ * Uses the WASM implementation when available, otherwise the JS one.
+ */
+async function preprocessBuildingMeshes(buildingMeshes: RawMesh[]): Promise<RawMesh[]> {
+  const rust = await getRustPreprocess()
+  const components: RawMesh[] = []
+  if (rust) {
+    for (const mesh of buildingMeshes) components.push(...rust.weldAndSplit(mesh))
+  } else {
+    for (const mesh of buildingMeshes) {
+      components.push(...splitConnectedComponents(weldVertices(mesh)))
+    }
+  }
+  return components
+}
 
 /**
  * 刻印内容を 3MF のメタデータへ変換する（STLはメタデータを持てない）。
@@ -767,11 +785,7 @@ async function buildPrintableGeometry(
   // Weld & split into connected components so each building is a separate
   // component for deduping and filtering.
   const preprocessStart = performance.now()
-  const components: RawMesh[] = []
-  for (const mesh of buildingMeshes) {
-    const welded = weldVertices(mesh)
-    components.push(...splitConnectedComponents(welded))
-  }
+  const components = await preprocessBuildingMeshes(buildingMeshes)
   const uniqueComponents = dedupeComponents(components)
   alignFlatTerrainToBuildings(terrainMesh, uniqueComponents)
   timings.preprocess = performance.now() - preprocessStart
@@ -1338,10 +1352,7 @@ export async function buildHollowBuildingShells(
     throw new Error(`Invalid wallThickness: ${wallThickness}`)
   }
 
-  const components: RawMesh[] = []
-  for (const mesh of buildingMeshes) {
-    components.push(...splitConnectedComponents(weldVertices(mesh)))
-  }
+  const components = await preprocessBuildingMeshes(buildingMeshes)
   const uniqueComponents = dedupeComponents(components)
 
   const shells: RawMesh[] = []
