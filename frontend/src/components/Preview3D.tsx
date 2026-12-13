@@ -1052,6 +1052,17 @@ export default function Preview3D({
     ((info: { centerLon: number; centerLat: number; frustumWidthMeters: number }) => boolean) | null
   >(null)
   const diveToOverviewRef = useRef<((durationSec?: number) => boolean) | null>(null)
+  const prepareExitViewRef = useRef<
+    ((info: { centerLon: number; centerLat: number; frustumWidthMeters: number }) => boolean) | null
+  >(null)
+  const exitToTopDownRef = useRef<((durationSec?: number, onDone?: () => void) => boolean) | null>(
+    null,
+  )
+  const exitStateRef = useRef<{
+    centerLon: number
+    centerLat: number
+    targetWidthMeters: number
+  } | null>(null)
   const diveRafRef = useRef<number | null>(null)
   const diveStateRef = useRef<{
     centerLon: number
@@ -1885,12 +1896,92 @@ export default function Preview3D({
     [cancelDive, computeOrthoFitWidth],
   )
 
+  const prepareExitView = useCallback(
+    (info: { centerLon: number; centerLat: number; frustumWidthMeters: number }): boolean => {
+      const viewer = viewerRef.current
+      const bounds = selectionBounds
+      if (!viewer || !bounds || engravingEditActiveRef.current) return false
+      if (!isOrthographicRef.current || !(viewer.camera.frustum instanceof OrthographicFrustum)) {
+        return false
+      }
+      cancelDive()
+      exitStateRef.current = {
+        centerLon: info.centerLon,
+        centerLat: info.centerLat,
+        targetWidthMeters: Math.max(info.frustumWidthMeters, 1),
+      }
+      return true
+    },
+    [selectionBounds, cancelDive],
+  )
+
+  const exitToTopDown = useCallback(
+    (durationSec = 0.85, onDone?: () => void): boolean => {
+      const viewer = viewerRef.current
+      const state = exitStateRef.current
+      if (!viewer || !state || !(viewer.camera.frustum instanceof OrthographicFrustum)) return false
+      cancelDive()
+      const target = Cartesian3.fromDegrees(state.centerLon, state.centerLat, 0)
+      const camPos = viewer.camera.position
+      const up = Cartesian3.normalize(camPos, new Cartesian3())
+      const fwd = viewer.camera.directionWC
+      const fromPitch = -Math.asin(Math.max(-1, Math.min(1, -Cartesian3.dot(fwd, up))))
+      const east = Cartesian3.normalize(
+        Cartesian3.cross(Cartesian3.UNIT_Z, up, new Cartesian3()),
+        new Cartesian3(),
+      )
+      const north = Cartesian3.cross(up, east, new Cartesian3())
+      const fromHeading = Math.atan2(Cartesian3.dot(fwd, east), Cartesian3.dot(fwd, north))
+      const headingDelta = Math.atan2(Math.sin(0 - fromHeading), Math.cos(0 - fromHeading))
+      const distance = Cartesian3.distance(camPos, target)
+      const fromWidth =
+        (viewer.camera.frustum as OrthographicFrustum).width ?? state.targetWidthMeters
+      const durationMs = Math.max(0, durationSec * 1000)
+      const startTime = performance.now()
+      const step = (now: number): void => {
+        const activeViewer = viewerRef.current
+        if (!activeViewer || activeViewer.isDestroyed()) {
+          diveRafRef.current = null
+          return
+        }
+        const t = durationMs <= 0 ? 1 : Math.min(1, Math.max(0, (now - startTime) / durationMs))
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+        activeViewer.camera.lookAt(
+          target,
+          new HeadingPitchRange(
+            fromHeading + headingDelta * eased,
+            fromPitch + (-Math.PI / 2 - fromPitch) * eased,
+            distance,
+          ),
+        )
+        try {
+          ;(activeViewer.camera.frustum as OrthographicFrustum).width =
+            fromWidth + (state.targetWidthMeters - fromWidth) * eased
+        } catch {}
+        activeViewer.scene.requestRender()
+        if (t >= 1) {
+          diveRafRef.current = null
+          activeViewer.camera.lookAtTransform(Matrix4.IDENTITY)
+          activeViewer.scene.requestRender()
+          onDone?.()
+          return
+        }
+        diveRafRef.current = requestAnimationFrame(step)
+      }
+      diveRafRef.current = requestAnimationFrame(step)
+      return true
+    },
+    [cancelDive],
+  )
+
   void PerspectiveFrustum
   toggleProjectionRef.current = toggleProjection
   applyPresetViewRef.current = applyPresetView
   flyToOverviewRef.current = flyToOverview
   prepareDiveViewRef.current = prepareDiveView
   diveToOverviewRef.current = diveToOverview
+  prepareExitViewRef.current = prepareExitView
+  exitToTopDownRef.current = exitToTopDown
 
   // 選択範囲が変わったら進行中のダイブを止める。
   useEffect(() => {
@@ -1937,6 +2028,13 @@ export default function Preview3D({
         frustumWidthMeters: number
       }) => prepareDiveViewRef.current?.(info) ?? false,
       diveToOverview: (durationSec?: number) => diveToOverviewRef.current?.(durationSec) ?? false,
+      prepareExitView: (info: {
+        centerLon: number
+        centerLat: number
+        frustumWidthMeters: number
+      }) => prepareExitViewRef.current?.(info) ?? false,
+      exitToTopDown: (durationSec?: number, onDone?: () => void) =>
+        exitToTopDownRef.current?.(durationSec, onDone) ?? false,
       getProjection: () => (isOrthographicRef.current ? 'orthographic' : 'perspective'),
       isOrthographic: () => isOrthographicRef.current,
       // 動作確認用: 完成形状表示中に指定面の正面へカメラを向ける。
@@ -2138,6 +2236,13 @@ export default function Preview3D({
         frustumWidthMeters: number
       }) => prepareDiveViewRef.current?.(info) ?? false,
       diveToOverview: (durationSec?: number) => diveToOverviewRef.current?.(durationSec) ?? false,
+      prepareExitView: (info: {
+        centerLon: number
+        centerLat: number
+        frustumWidthMeters: number
+      }) => prepareExitViewRef.current?.(info) ?? false,
+      exitToTopDown: (durationSec?: number, onDone?: () => void) =>
+        exitToTopDownRef.current?.(durationSec, onDone) ?? false,
       getProjection: () => (isOrthographicRef.current ? 'orthographic' : 'perspective'),
       isOrthographic: () => isOrthographicRef.current,
       // 動作確認用: 完成形状表示中に指定面の正面へカメラを向ける。

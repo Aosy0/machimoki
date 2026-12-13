@@ -229,6 +229,9 @@ function App() {
   const enteringPreviewRef = useRef(false)
   const diveGenerationRef = useRef(0)
   const diveTimersRef = useRef<number[]>([])
+  const [exitingPreview, setExitingPreview] = useState(false)
+  const [mapRevealed, setMapRevealed] = useState(false)
+  const exitingPreviewRef = useRef(false)
   const diveDarkenMapRef = useRef<MapLibreMap | null>(null)
   const diveDarkenMoveRef = useRef<(() => void) | null>(null)
   const removeDiveDarken = useCallback((): void => {
@@ -242,6 +245,84 @@ function App() {
       if (map.getLayer(DIVE_DARKEN_LAYER_ID)) map.removeLayer(DIVE_DARKEN_LAYER_ID)
       if (map.getSource(DIVE_DARKEN_SOURCE_ID)) map.removeSource(DIVE_DARKEN_SOURCE_ID)
     } catch {}
+  }, [])
+
+  // 範囲外の暗転レイヤーを張る（ズーム進行に連動して opacity が決まる）。
+  const setupDiveDarken = useCallback(
+    (map: MapLibreMap, bounds: SelectionBounds, fitZoom: number, targetZoom: number): void => {
+      removeDiveDarken()
+      try {
+        const outer: [number, number][] = [
+          [-180, -85],
+          [180, -85],
+          [180, 85],
+          [-180, 85],
+          [-180, -85],
+        ]
+        const hole: [number, number][] = [
+          [bounds.west, bounds.south],
+          [bounds.west, bounds.north],
+          [bounds.east, bounds.north],
+          [bounds.east, bounds.south],
+          [bounds.west, bounds.south],
+        ]
+        map.addSource(DIVE_DARKEN_SOURCE_ID, {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'Polygon', coordinates: [outer, hole] },
+              },
+            ],
+          },
+        })
+        map.addLayer({
+          id: DIVE_DARKEN_LAYER_ID,
+          type: 'fill',
+          source: DIVE_DARKEN_SOURCE_ID,
+          paint: { 'fill-color': '#0a0e16', 'fill-opacity': 0 },
+        })
+        const onMove = (): void => {
+          const range = targetZoom - fitZoom
+          const p = range > 0 ? Math.min(1, Math.max(0, (map.getZoom() - fitZoom) / range)) : 1
+          try {
+            map.setPaintProperty(DIVE_DARKEN_LAYER_ID, 'fill-opacity', p)
+          } catch {}
+        }
+        diveDarkenMapRef.current = map
+        diveDarkenMoveRef.current = onMove
+        map.on('move', onMove)
+        onMove()
+      } catch {}
+    },
+    [removeDiveDarken],
+  )
+
+  // 地図の表示矩形に合わせた真上・平行投影の受け渡し情報。
+  const computeDiveHandoff = useCallback((map: MapLibreMap, bounds: SelectionBounds) => {
+    const cesiumCanvas = (window as unknown as { __cesiumViewer?: { canvas?: HTMLCanvasElement } })
+      .__cesiumViewer?.canvas
+    const cesiumW = cesiumCanvas?.clientWidth || map.getCanvas().clientWidth
+    const cesiumH = cesiumCanvas?.clientHeight || map.getCanvas().clientHeight
+    const visible = map.getBounds()
+    const selLat = (bounds.south + bounds.north) / 2
+    const selLon = (bounds.west + bounds.east) / 2
+    const radPerDeg = Math.PI / 180
+    const metersPerDegLat = radPerDeg * 6371000
+    const metersPerDegLon = metersPerDegLat * Math.cos(selLat * radPerDeg)
+    const metersPerPixel =
+      ((visible.getEast() - visible.getWest()) * metersPerDegLon) /
+      Math.max(1, map.getCanvas().clientWidth)
+    const selPx = map.project([selLon, selLat])
+    const info = {
+      centerLon: selLon - ((selPx.x - cesiumW / 2) * metersPerPixel) / metersPerDegLon,
+      centerLat: selLat + ((selPx.y - cesiumH / 2) * metersPerPixel) / metersPerDegLat,
+      frustumWidthMeters: Math.max(metersPerPixel * cesiumW, 1),
+    }
+    return info
   }, [])
   const [isExporting, setIsExporting] = useState(false)
   // Preview3D の重い処理（最終形状・断面・中空シェル）が進行中か。
@@ -425,6 +506,8 @@ function App() {
   previewBoundsRef.current = previewBounds
   const latestSelectionBoundsRef = useRef<SelectionBounds | null>(selectionBounds)
   latestSelectionBoundsRef.current = selectionBounds
+  const activeTabRef = useRef(activeTab)
+  activeTabRef.current = activeTab
   const handlePreviewReadyChange = useCallback((ready: boolean) => {
     if (ready && previewBoundsRef.current !== latestSelectionBoundsRef.current) return
     setPreviewReady(ready)
@@ -462,6 +545,7 @@ function App() {
     return () => {
       diveGenerationRef.current += 1
       enteringPreviewRef.current = false
+      exitingPreviewRef.current = false
       for (const id of diveTimersRef.current) window.clearTimeout(id)
       diveTimersRef.current = []
       removeDiveDarken()
@@ -470,14 +554,17 @@ function App() {
 
   // 遷移中に選択範囲が変わったらダイブを中止する。
   useEffect(() => {
-    if (!enteringPreviewRef.current) return
+    if (!enteringPreviewRef.current && !exitingPreviewRef.current) return
     diveGenerationRef.current += 1
     enteringPreviewRef.current = false
+    exitingPreviewRef.current = false
     for (const id of diveTimersRef.current) window.clearTimeout(id)
     diveTimersRef.current = []
     removeDiveDarken()
     setEnteringPreview(false)
     setPreviewRevealed(false)
+    setExitingPreview(false)
+    setMapRevealed(false)
   }, [selectionBounds, removeDiveDarken])
 
   // リロード後も選択範囲を復元する（プレビューが空に見えるのを防ぐ）。
@@ -1158,13 +1245,116 @@ function App() {
     setMapSheet(null)
     setHeaderPanel((current) => (current === panel ? null : panel))
   }, [])
-  // タブ切替時にヘッダーのパネルを閉じる（別画面の内容が一瞬出ないように）。
-  const handleTabChange = useCallback((tab: Tab) => {
-    if (enteringPreviewRef.current) return
+  // 3Dプレビューから範囲選択へ戻る（ダイブの逆走）。タブ廃止後もこの関数が戻り口になる。
+  const startExitToMap = useCallback((): void => {
+    const fallback = (): void => {
+      setHeaderPanel(null)
+      setActiveTab('map')
+      tabRefs.current.map?.focus()
+    }
+    if (enteringPreviewRef.current || exitingPreviewRef.current) return
+    const bounds = selectionBounds
+    const map = mapLibreMap
+    const controls = (
+      window as unknown as {
+        __previewControls?: {
+          prepareExitView?: (info: {
+            centerLon: number
+            centerLat: number
+            frustumWidthMeters: number
+          }) => boolean
+          exitToTopDown?: (durationSec?: number, onDone?: () => void) => boolean
+        }
+      }
+    ).__previewControls
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!bounds || !map || !controls?.prepareExitView || reducedMotion || engravingMode) {
+      fallback()
+      return
+    }
+    const generation = ++diveGenerationRef.current
+    exitingPreviewRef.current = true
+    setExitingPreview(true)
+    setMapRevealed(false)
     setHeaderPanel(null)
-    setActiveTab(tab)
-    if (tab === 'preview') setPreviewMounted(true)
-  }, [])
+    const fitted = map.cameraForBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ] as [[number, number], [number, number]],
+      { padding: 56 },
+    ) as unknown as { center?: { lng: number; lat: number }; zoom?: number } | undefined
+    const fitCenter = fitted?.center ?? {
+      lng: (bounds.west + bounds.east) / 2,
+      lat: (bounds.south + bounds.north) / 2,
+    }
+    const fitZoom = fitted?.zoom ?? map.getZoom()
+    const overshootZoom = Math.max(map.getZoom(), fitZoom + 0.01)
+    setupDiveDarken(map, bounds, fitZoom, overshootZoom)
+    const info = computeDiveHandoff(map, bounds)
+    if (!controls.prepareExitView(info)) {
+      exitingPreviewRef.current = false
+      setExitingPreview(false)
+      removeDiveDarken()
+      fallback()
+      return
+    }
+    const timers: number[] = []
+    diveTimersRef.current = timers
+    const easeInOutCubic = (t: number): number =>
+      t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+    const started = controls.exitToTopDown?.(0.85, () => {
+      if (diveGenerationRef.current !== generation) return
+      setMapRevealed(true)
+      map.flyTo({
+        center: fitCenter,
+        zoom: fitZoom,
+        duration: 850,
+        easing: easeInOutCubic,
+        essential: true,
+      })
+      timers.push(
+        window.setTimeout(() => {
+          if (diveGenerationRef.current !== generation) return
+          exitingPreviewRef.current = false
+          diveTimersRef.current = []
+          removeDiveDarken()
+          setExitingPreview(false)
+          setMapRevealed(false)
+          setActiveTab('map')
+          tabRefs.current.map?.focus()
+        }, 900),
+      )
+    })
+    if (!started) {
+      exitingPreviewRef.current = false
+      setExitingPreview(false)
+      removeDiveDarken()
+      fallback()
+    }
+  }, [
+    computeDiveHandoff,
+    engravingMode,
+    mapLibreMap,
+    removeDiveDarken,
+    selectionBounds,
+    setupDiveDarken,
+  ])
+
+  // タブ切替時にヘッダーのパネルを閉じる（別画面の内容が一瞬出ないように）。
+  const handleTabChange = useCallback(
+    (tab: Tab) => {
+      if (enteringPreviewRef.current || exitingPreviewRef.current) return
+      if (tab === 'map' && activeTabRef.current === 'preview') {
+        startExitToMap()
+        return
+      }
+      setHeaderPanel(null)
+      setActiveTab(tab)
+      if (tab === 'preview') setPreviewMounted(true)
+    },
+    [startExitToMap],
+  )
   // 導線ボタンから3Dへ。ダイブ遷移で入る（フォールバック時は従来のタブ切替＋斜め視点）。
   const handleOpenPreview = useCallback(() => {
     if (!previewReady || !selectionBounds || enteringPreviewRef.current) return
@@ -1209,53 +1399,7 @@ function App() {
     const targetZoom = Math.min(fitZoom + 0.72, map.getMaxZoom())
     const easeInOutCubic = (t: number): number =>
       t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
-    removeDiveDarken()
-    try {
-      const outer: [number, number][] = [
-        [-180, -85],
-        [180, -85],
-        [180, 85],
-        [-180, 85],
-        [-180, -85],
-      ]
-      const hole: [number, number][] = [
-        [bounds.west, bounds.south],
-        [bounds.west, bounds.north],
-        [bounds.east, bounds.north],
-        [bounds.east, bounds.south],
-        [bounds.west, bounds.south],
-      ]
-      map.addSource(DIVE_DARKEN_SOURCE_ID, {
-        type: 'geojson',
-        data: {
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'Polygon', coordinates: [outer, hole] },
-            },
-          ],
-        },
-      })
-      map.addLayer({
-        id: DIVE_DARKEN_LAYER_ID,
-        type: 'fill',
-        source: DIVE_DARKEN_SOURCE_ID,
-        paint: { 'fill-color': '#0a0e16', 'fill-opacity': 0 },
-      })
-      const onMove = (): void => {
-        const range = targetZoom - fitZoom
-        const p = range > 0 ? Math.min(1, Math.max(0, (map.getZoom() - fitZoom) / range)) : 1
-        try {
-          map.setPaintProperty(DIVE_DARKEN_LAYER_ID, 'fill-opacity', p)
-        } catch {}
-      }
-      diveDarkenMapRef.current = map
-      diveDarkenMoveRef.current = onMove
-      map.on('move', onMove)
-      onMove()
-    } catch {}
+    setupDiveDarken(map, bounds, fitZoom, targetZoom)
     map.flyTo({ center, zoom: targetZoom, duration: 1150, easing: easeInOutCubic, essential: true })
     const timers: number[] = []
     const handoffZoom = fitZoom + (targetZoom - fitZoom) * 0.85
@@ -1268,26 +1412,7 @@ function App() {
       map.off('moveend', handOff)
       if (handedOff || diveGenerationRef.current !== generation) return
       handedOff = true
-      const cesiumCanvas = (
-        window as unknown as { __cesiumViewer?: { canvas?: HTMLCanvasElement } }
-      ).__cesiumViewer?.canvas
-      const cesiumW = cesiumCanvas?.clientWidth || map.getCanvas().clientWidth
-      const cesiumH = cesiumCanvas?.clientHeight || map.getCanvas().clientHeight
-      const visible = map.getBounds()
-      const selLat = (bounds.south + bounds.north) / 2
-      const selLon = (bounds.west + bounds.east) / 2
-      const radPerDeg = Math.PI / 180
-      const metersPerDegLat = radPerDeg * 6371000
-      const metersPerDegLon = metersPerDegLat * Math.cos(selLat * radPerDeg)
-      const metersPerPixel =
-        ((visible.getEast() - visible.getWest()) * metersPerDegLon) /
-        Math.max(1, map.getCanvas().clientWidth)
-      const selPx = map.project([selLon, selLat])
-      const info = {
-        centerLon: selLon - ((selPx.x - cesiumW / 2) * metersPerPixel) / metersPerDegLon,
-        centerLat: selLat + ((selPx.y - cesiumH / 2) * metersPerPixel) / metersPerDegLat,
-        frustumWidthMeters: Math.max(metersPerPixel * cesiumW, 1),
-      }
+      const info = computeDiveHandoff(map, bounds)
       if (controls.prepareDiveView?.(info)) {
         // 真上モデルで一拍置いてから傾ける（A-1寄りのリズム）。
         timers.push(
@@ -1316,9 +1441,8 @@ function App() {
     diveTimersRef.current = timers
   }, [handleTabChange, mapLibreMap, previewReady, selectionBounds])
   const handleSelectOnMap = useCallback(() => {
-    handleTabChange('map')
-    tabRefs.current.map?.focus()
-  }, [handleTabChange])
+    startExitToMap()
+  }, [startExitToMap])
   // タブは左右キーとHome/Endで循環移動し、移動と同時に切り替える（automatic activation）。
   const handleTabKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLButtonElement>, tab: Tab) => {
@@ -1675,10 +1799,24 @@ function App() {
             zIndex: 1,
             // ダイブ遷移中は3Dパネルの下で表示し続ける（display切替だと両キャンバスが潰れる）。
             display: 'block',
-            visibility: enteringPreview ? 'visible' : activeTab === 'map' ? 'visible' : 'hidden',
-            pointerEvents: enteringPreview ? 'none' : activeTab === 'map' ? 'auto' : 'none',
-            opacity: enteringPreview && previewRevealed ? 0 : 1,
-            transition: enteringPreview ? 'opacity 450ms ease-out' : 'none',
+            visibility:
+              enteringPreview || exitingPreview
+                ? 'visible'
+                : activeTab === 'map'
+                  ? 'visible'
+                  : 'hidden',
+            pointerEvents:
+              enteringPreview || exitingPreview ? 'none' : activeTab === 'map' ? 'auto' : 'none',
+            opacity: enteringPreview
+              ? previewRevealed
+                ? 0
+                : 1
+              : exitingPreview
+                ? mapRevealed
+                  ? 1
+                  : 0
+                : 1,
+            transition: enteringPreview || exitingPreview ? 'opacity 450ms ease-out' : 'none',
           }}
         >
           <Map2D
@@ -1854,14 +1992,31 @@ function App() {
             // レイアウトサイズを保ったまま、操作と描画だけ止められる。
             // ダイブ遷移中は地図の上に重ねて opacity で現す。
             display: previewMounted ? 'flex' : 'none',
-            visibility: enteringPreview
-              ? 'visible'
-              : activeTab === 'preview'
+            visibility:
+              enteringPreview || exitingPreview
                 ? 'visible'
-                : 'hidden',
-            pointerEvents: enteringPreview ? 'none' : activeTab === 'preview' ? 'auto' : 'none',
-            opacity: enteringPreview ? (previewRevealed ? 1 : 0) : 1,
-            transition: enteringPreview && previewRevealed ? 'opacity 450ms ease-out' : 'none',
+                : activeTab === 'preview'
+                  ? 'visible'
+                  : 'hidden',
+            pointerEvents:
+              enteringPreview || exitingPreview
+                ? 'none'
+                : activeTab === 'preview'
+                  ? 'auto'
+                  : 'none',
+            opacity: enteringPreview
+              ? previewRevealed
+                ? 1
+                : 0
+              : exitingPreview
+                ? mapRevealed
+                  ? 0
+                  : 1
+                : 1,
+            transition:
+              (enteringPreview && previewRevealed) || (exitingPreview && mapRevealed)
+                ? 'opacity 450ms ease-out'
+                : 'none',
             position: 'absolute',
             inset: 0,
             zIndex: 2,
