@@ -19,6 +19,7 @@ export const ADVANCED_PARAMETER_KEYS = [
   'hollowBuildings',
   'splitAtGround',
   'terrainGridSize',
+  'terrainHeightScale',
 ] as const satisfies readonly (keyof Parameters)[]
 
 /** 詳細設定の項目を落とした保存用の値を作る（元のオブジェクトは変更しない）。 */

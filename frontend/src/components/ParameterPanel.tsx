@@ -1,4 +1,4 @@
-import React, { useId } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import Icon from './ui/Icon'
 import Hint from './ui/Hint'
 import Switch from './ui/Switch'
@@ -10,7 +10,6 @@ import {
 } from '../../../core/src/frameSplitConstants.ts'
 import type { EngravingOptions } from '../../../core/src/engraving/types.ts'
 import type { Lod } from '../lib/catalogApi'
-import { TERRAIN_GRID_PRESETS } from '../lib/previewBudget'
 import {
   PREVIEW_QUALITY_PROFILES,
   type PreviewQualityOverride,
@@ -23,6 +22,8 @@ export interface Parameters {
   flattenBottom: boolean
   reflectActualElevation: boolean
   terrainGridSize: number | null
+  /** 地形プレビューの高さ倍率（表示専用、エクスポートに影響しない）。 */
+  terrainHeightScale: number
   includeTerrain: boolean
   showTerrainImagery: boolean
   lod: Lod
@@ -179,21 +180,6 @@ const warnNoteStyle: React.CSSProperties = {
   color: 'var(--warn)',
 }
 
-function gridButtonStyle(active: boolean): React.CSSProperties {
-  return {
-    flex: '1 1 0',
-    height: 32,
-    padding: 0,
-    fontSize: 13,
-    fontVariantNumeric: 'tabular-nums',
-    borderRadius: 'var(--radius-control)',
-    background: active ? 'var(--border)' : 'transparent',
-    color: active ? 'var(--text)' : 'var(--text-dim)',
-    border: active ? '1px solid var(--border-strong)' : '1px solid var(--border)',
-    fontWeight: active ? 500 : 400,
-  }
-}
-
 interface CheckRowProps {
   checked: boolean
   onChange: (checked: boolean) => void
@@ -297,6 +283,28 @@ function ParameterPanel({
 
   const missingLods = LOD_ORDER.filter((lod) => !availableLods.includes(lod))
   const missingLodText = missingLods.map((lod) => lodLabels[lod]).join('・')
+  // 地形メッシュ解像度スライダー（対数スケール 32〜256分割）。250msデバウンスで確定する。
+  const [gridSliderValue, setGridSliderValue] = useState(
+    () => parameters.terrainGridSize ?? autoTerrainGridSize,
+  )
+  useEffect(() => {
+    setGridSliderValue(parameters.terrainGridSize ?? autoTerrainGridSize)
+  }, [parameters.terrainGridSize, autoTerrainGridSize])
+  const gridDebounceRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (gridDebounceRef.current != null) window.clearTimeout(gridDebounceRef.current)
+    }
+  }, [])
+  const sliderToGridSize = (value: number) => Math.round(32 * 8 ** (value / 100))
+  const gridSizeToSlider = (grid: number) =>
+    Math.round((100 * Math.log(Math.max(32, Math.min(256, grid)) / 32)) / Math.log(8))
+  // 地形の高さ倍率スライダー（対数スケール 0.5〜10倍）。
+  const sliderToHeightScale = (value: number) => Math.round(0.5 * 20 ** (value / 100) * 100) / 100
+  const heightScaleToSlider = (scale: number) =>
+    Math.round((100 * Math.log(Math.max(0.5, Math.min(10, scale)) / 0.5)) / Math.log(20))
+  const terrainHeightScale = parameters.terrainHeightScale ?? 1
+
   const elevationLocked = parameters.reflectActualElevation
 
   return (
@@ -692,6 +700,40 @@ function ParameterPanel({
                   />
                 </div>
 
+                <div>
+                  <div style={fieldHeaderStyle}>
+                    <label htmlFor={idOf('terrain-height-scale')} style={fieldLabelStyle}>
+                      地形の高さ倍率
+                    </label>
+                    <span style={valueStyle}>
+                      {terrainHeightScale < 2
+                        ? terrainHeightScale.toFixed(2) + 'x'
+                        : terrainHeightScale.toFixed(1) + 'x'}
+                    </span>
+                  </div>
+                  <input
+                    id={idOf('terrain-height-scale')}
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={heightScaleToSlider(terrainHeightScale)}
+                    onChange={(e) =>
+                      handleChange(
+                        'terrainHeightScale',
+                        sliderToHeightScale(Number(e.target.value)),
+                      )
+                    }
+                    aria-valuetext={terrainHeightScale.toFixed(1) + '倍'}
+                    style={{ width: '100%' }}
+                  />
+                  {terrainHeightScale !== 1 && (
+                    <p style={noteStyle}>
+                      プレビューでの誇張表示です。エクスポート形状は変わりません（建物との位置関係も変わります）
+                    </p>
+                  )}
+                </div>
+
                 <div style={hintRowStyle}>
                   <div style={hintRowMainStyle}>
                     <CheckRow
@@ -804,39 +846,66 @@ function ParameterPanel({
                 {parameters.splitAtGround && <p style={flatNoteStyle}>底面開口も自動でON</p>}
 
                 <div>
+                  <div style={fieldHeaderStyle}>
+                    <label htmlFor={idOf('terrain-grid-size')} style={fieldLabelStyle}>
+                      地形メッシュ解像度
+                    </label>
+                    <span style={valueStyle}>
+                      {parameters.terrainGridSize == null
+                        ? '自動 ' + autoTerrainGridSize + '分割'
+                        : gridSliderValue + '分割'}
+                    </span>
+                  </div>
+                  <input
+                    id={idOf('terrain-grid-size')}
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={gridSizeToSlider(gridSliderValue)}
+                    onChange={(e) => {
+                      const grid = sliderToGridSize(Number(e.target.value))
+                      setGridSliderValue(grid)
+                      if (gridDebounceRef.current != null) {
+                        window.clearTimeout(gridDebounceRef.current)
+                      }
+                      gridDebounceRef.current = window.setTimeout(() => {
+                        handleChange('terrainGridSize', grid)
+                      }, 250)
+                    }}
+                    aria-valuetext={gridSliderValue + '分割'}
+                    style={{ width: '100%' }}
+                  />
                   <div
                     style={{
                       display: 'flex',
-                      alignItems: 'baseline',
                       justifyContent: 'space-between',
-                      marginBottom: 8,
+                      alignItems: 'baseline',
                     }}
                   >
-                    <span style={fieldLabelStyle}>地形メッシュ解像度</span>
-                    <span style={valueStyle}>
-                      {parameters.terrainGridSize == null
-                        ? `自動 ${autoTerrainGridSize}分割`
-                        : `${parameters.terrainGridSize}分割`}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      onClick={() => handleChange('terrainGridSize', null)}
-                      style={gridButtonStyle(parameters.terrainGridSize == null)}
-                    >
-                      自動
-                    </button>
-                    {TERRAIN_GRID_PRESETS.map((preset) => (
+                    <span style={noteStyle}>粗い（32）〜細かい（256）</span>
+                    {parameters.terrainGridSize != null && (
                       <button
-                        key={preset.value}
                         type="button"
-                        onClick={() => handleChange('terrainGridSize', preset.value)}
-                        style={gridButtonStyle(parameters.terrainGridSize === preset.value)}
+                        onClick={() => {
+                          if (gridDebounceRef.current != null) {
+                            window.clearTimeout(gridDebounceRef.current)
+                          }
+                          handleChange('terrainGridSize', null)
+                        }}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: 12,
+                          color: 'var(--accent)',
+                          cursor: 'pointer',
+                          textDecoration: 'underline',
+                        }}
                       >
-                        {preset.label}
+                        自動に戻す
                       </button>
-                    ))}
+                    )}
                   </div>
                   {parameters.terrainGridSize != null && (
                     <p style={noteStyle}>処理時間が増えます</p>

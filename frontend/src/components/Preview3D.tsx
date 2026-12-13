@@ -86,6 +86,7 @@ import {
 import {
   sampleTerrainData,
   buildSolidTerrainPrimitive,
+  terrainHeightScaleMatrix,
   type TerrainSampleData,
 } from '../lib/solidTerrain'
 import {
@@ -730,6 +731,8 @@ interface Preview3DProps {
   onReturnToMap?: () => void
   showTerrainImagery?: boolean
   terrainThickness?: number
+  /** 地形プレビューの高さ倍率（表示専用、エクスポートに影響しない）。 */
+  terrainHeightScale?: number
   flattenBottom?: boolean
   openBottom?: boolean
   shellThickness?: number
@@ -842,6 +845,7 @@ export default function Preview3D({
   onReturnToMap,
   showTerrainImagery = false,
   terrainThickness = 10,
+  terrainHeightScale = 1,
   flattenBottom = true,
   openBottom = false,
   shellThickness = 1.6,
@@ -1169,6 +1173,7 @@ export default function Preview3D({
   const heavyNowRef = useRef(false)
   // 実測負荷ガード（FPS低下の警告）のON/OFF。設定画面は未実装のため内部フラグで常時ON（将来ここへ設定画面を接続する）。
   const fpsWarningEnabledRef = useRef(true)
+  const terrainHeightScaleRef = useRef(terrainHeightScale)
   const buildingsVisibleRef = useRef(buildingsVisible)
   const prevBuildingsVisibleRef = useRef(buildingsVisible)
   // 橋梁・道路レイヤー（建物タイルセットとは別に管理する）。
@@ -1224,9 +1229,26 @@ export default function Preview3D({
     }
   }, [buildingsVisible, selectionBounds])
 
+  // 地形の高さ倍率（表示専用）: プリミティブへ行列を適用するだけなので再構築なしで即時・滑らかに変わる。
+  const applyTerrainHeightScale = useCallback(() => {
+    const primitives = solidTerrainPrimitiveRef.current
+    const sample = terrainSampleCacheRef.current
+    if (!primitives || !sample) return
+    const matrix = terrainHeightScaleMatrix(sample, terrainHeightScaleRef.current)
+    for (const prim of primitives) {
+      prim.modelMatrix = Matrix4.clone(matrix)
+    }
+  }, [])
+
+  useEffect(() => {
+    applyTerrainHeightScale()
+    viewerRef.current?.scene.requestRender()
+  }, [terrainHeightScale, applyTerrainHeightScale])
+
   buildingColorRef.current = buildingColor
   onExcludedChangeRef.current = onExcludedBuildingIdsChange
   buildingsVisibleRef.current = buildingsVisible
+  terrainHeightScaleRef.current = terrainHeightScale
 
   const baseBuildingColor = (): Color => Color.fromCssColorString(buildingColorRef.current)
 
@@ -3267,6 +3289,7 @@ export default function Preview3D({
             p.show = !finalShapeActiveRef.current
           }
           solidTerrainPrimitiveRef.current = solidTerrain.primitives
+          applyTerrainHeightScale()
           appliedTerrainParamsRef.current = { ...params }
           terrainBoundingSphere = solidTerrain.boundingSphere
           terrainBoundingSphereRef.current = terrainBoundingSphere
@@ -5768,6 +5791,7 @@ export default function Preview3D({
         p.show = !finalShapeActiveRef.current
       }
       solidTerrainPrimitiveRef.current = solidTerrain.primitives
+      applyTerrainHeightScale()
       appliedTerrainParamsRef.current = current
       clearGlobeClippingPlanes(viewer.scene.globe)
       viewer.scene.globe.show = false
@@ -5918,6 +5942,21 @@ export default function Preview3D({
                 }}
               >
                 ← 範囲選択に戻る
+              </button>
+            )}
+            {onBuildingsVisibleChange && (
+              <button
+                type="button"
+                data-testid="terrain-only-toggle"
+                onClick={() => onBuildingsVisibleChange(!buildingsVisible)}
+                aria-pressed={!buildingsVisible}
+                title="建物を非表示にして地形だけを表示します"
+                style={{
+                  ...VIEW_CONTROL_STYLE,
+                  background: !buildingsVisible ? 'var(--border-strong)' : 'var(--surface)',
+                }}
+              >
+                {!buildingsVisible ? '建物も表示' : '地形のみ'}
               </button>
             )}
             <select

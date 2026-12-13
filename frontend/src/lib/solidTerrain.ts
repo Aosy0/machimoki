@@ -206,6 +206,27 @@ export interface TerrainSampleData {
   samplingLevel: number | null
 }
 
+/**
+ * 地形プリミティブに適用する高さ倍率の変換行列（表示専用）。
+ * 最低点（minTopHeight）を基点にローカル高さだけを scale 倍する。
+ */
+export function terrainHeightScaleMatrix(sample: TerrainSampleData, scale: number): Matrix4 {
+  if (!Number.isFinite(scale) || scale === 1) return Matrix4.clone(Matrix4.IDENTITY)
+  const pivot = sample.minTopHeight
+  const toPivot = Matrix4.fromTranslation(new Cartesian3(0, 0, pivot))
+  const fromPivot = Matrix4.fromTranslation(new Cartesian3(0, 0, -pivot))
+  const localScale = Matrix4.multiply(
+    Matrix4.multiply(toPivot, Matrix4.fromScale(new Cartesian3(1, 1, scale)), new Matrix4()),
+    fromPivot,
+    new Matrix4(),
+  )
+  return Matrix4.multiply(
+    Matrix4.multiply(sample.centerMatrix, localScale, new Matrix4()),
+    sample.inverseCenterMatrix,
+    new Matrix4(),
+  )
+}
+
 export async function sampleTerrainData(
   bounds: TerrainBounds,
   terrainProvider: TerrainProvider,

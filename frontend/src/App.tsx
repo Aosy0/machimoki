@@ -116,6 +116,7 @@ const DEFAULT_PARAMETERS: Parameters = {
   flattenBottom: true,
   reflectActualElevation: false,
   terrainGridSize: null,
+  terrainHeightScale: 1,
   includeTerrain: true,
   showTerrainImagery: false,
   lod: 'lod1',
@@ -2087,6 +2088,7 @@ function App() {
                 hollowBuildings={parameters.hollowBuildings}
                 splitAtGround={parameters.openBottom && parameters.splitAtGround}
                 terrainGridSize={resolvedTerrainGridSize}
+                terrainHeightScale={parameters.terrainHeightScale}
                 includeTerrain={parameters.includeTerrain}
                 buildingColor={parameters.buildingColor}
                 terrainColor={parameters.terrainColor}

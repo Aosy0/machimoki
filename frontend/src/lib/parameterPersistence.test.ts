@@ -26,6 +26,7 @@ describe('omitAdvancedParameters', () => {
       'splitAtGround',
       'terrainColor',
       'terrainGridSize',
+      'terrainHeightScale',
       'terrainThickness',
       'upAxis',
     ])

@@ -628,14 +628,6 @@ export function adaptiveTerrainGridSize(maxDimMeters: number): number {
   return 32
 }
 
-/** 地形メッシュ解像度のプリセット（分割数）。 */
-export const TERRAIN_GRID_PRESETS = [
-  { value: 32, label: '低' },
-  { value: 64, label: '中' },
-  { value: 128, label: '高' },
-  { value: 256, label: '最高' },
-] as const
-
 /**
  * 明示指定があればそれを、無ければ範囲最大寸法から自動決定した分割数を返す。
  */
