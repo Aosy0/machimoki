@@ -1059,6 +1059,7 @@ export default function Preview3D({
     heightMeters: number
     startWidthMeters: number
     landingWidthMeters: number
+    bounds: SelectionBounds
   } | null>(null)
   // 刻印面ビュー（最新クロージャを window API から呼ぶための ref）。
   const viewEngravingFaceRef = useRef<((face: EngravingFace) => boolean) | null>(null)
@@ -1526,6 +1527,60 @@ export default function Preview3D({
     notifyBusy()
   }
 
+  // 斜め視点（heading 35° / pitch -45°）でモデル全体が画面に収まる平行投影の幅。
+  const computeOrthoFitWidth = useCallback(
+    (bounds: SelectionBounds, target?: { lon: number; lat: number }): number => {
+      const viewer = viewerRef.current
+      const lat = (bounds.north + bounds.south) / 2
+      const wM =
+        Math.abs(bounds.east - bounds.west) *
+        (Math.PI / 180) *
+        6371000 *
+        Math.cos((lat * Math.PI) / 180)
+      const hM = Math.abs(bounds.north - bounds.south) * (Math.PI / 180) * 6371000
+      const canvasW = viewer?.canvas.clientWidth ?? 0
+      const canvasH = viewer?.canvas.clientHeight ?? 0
+      const frustumAspect =
+        (viewer?.camera.frustum as unknown as { aspectRatio?: number } | undefined)?.aspectRatio ??
+        1
+      const rawAspect = canvasW > 0 && canvasH > 0 ? canvasW / canvasH : frustumAspect
+      const aspect = rawAspect > 0 ? rawAspect : 1
+      const yawRad = CesiumMath.toRadians(35)
+      const tiltRad = CesiumMath.toRadians(45)
+      const extentX = wM * Math.abs(Math.cos(yawRad)) + hM * Math.abs(Math.sin(yawRad))
+      const extentY =
+        (wM * Math.abs(Math.sin(yawRad)) + hM * Math.abs(Math.cos(yawRad))) * Math.cos(tiltRad)
+      const buildingAllowance = Math.min(300, Math.max(60, Math.max(wM, hM) * 0.25))
+      const extentYWithBuildings = extentY + buildingAllowance * Math.sin(tiltRad)
+      const metersPerDegLat = (Math.PI / 180) * 6371000
+      const offsetEast = target
+        ? ((bounds.west + bounds.east) / 2 - target.lon) *
+          metersPerDegLat *
+          Math.cos(lat * (Math.PI / 180))
+        : 0
+      const offsetNorth = target ? (lat - target.lat) * metersPerDegLat : 0
+      const screenDx =
+        offsetEast * Math.sin(yawRad + Math.PI / 2) + offsetNorth * Math.cos(yawRad + Math.PI / 2)
+      const screenDy =
+        (offsetEast * Math.sin(yawRad) + offsetNorth * Math.cos(yawRad)) * Math.cos(tiltRad)
+      const selectionWidth =
+        Math.max(
+          (extentX / 2 + Math.abs(screenDx)) * 2,
+          (extentYWithBuildings / 2 + Math.abs(screenDy)) * 2 * aspect,
+        ) * 1.3
+      const sphere = terrainBoundingSphereRef.current
+      const sphereRadius = sphere
+        ? Math.sqrt(sphere.radius * sphere.radius + buildingAllowance * buildingAllowance)
+        : 0
+      const sphereScreenOffset = Math.sqrt(screenDx * screenDx + screenDy * screenDy)
+      const sphereWidth = sphere
+        ? 2 * (sphereRadius + sphereScreenOffset) * Math.max(1, aspect) * 1.08
+        : 0
+      return Math.max(selectionWidth, sphereWidth, 300)
+    },
+    [],
+  )
+
   // 平行投影へ切り替える（既に平行投影なら何もしない）。幅は呼び出し側で決める。
   const ensureOrthographic = useCallback((): boolean => {
     const viewer = viewerRef.current
@@ -1565,22 +1620,14 @@ export default function Preview3D({
     } else {
       ensureOrthographic()
       if (selectionBounds) {
-        const lat = (selectionBounds.north + selectionBounds.south) / 2
-        const wM =
-          Math.abs(selectionBounds.east - selectionBounds.west) *
-          (Math.PI / 180) *
-          6371000 *
-          Math.cos((lat * Math.PI) / 180)
-        const hM =
-          Math.abs(selectionBounds.north - selectionBounds.south) * (Math.PI / 180) * 6371000
-        const maxDim = Math.max(wM, hM)
         try {
-          ;(viewer.camera.frustum as OrthographicFrustum).width = Math.max(maxDim * 1.6, 300)
+          ;(viewer.camera.frustum as OrthographicFrustum).width =
+            computeOrthoFitWidth(selectionBounds)
         } catch {}
       }
     }
     viewer.scene.requestRender()
-  }, [selectionBounds, ensureOrthographic])
+  }, [selectionBounds, ensureOrthographic, computeOrthoFitWidth])
 
   const applyPresetView = useCallback(
     (headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean }) => {
@@ -1737,7 +1784,11 @@ export default function Preview3D({
         centerLat: info.centerLat,
         heightMeters,
         startWidthMeters,
-        landingWidthMeters: Math.max(maxDim * 1.6, 300),
+        landingWidthMeters: computeOrthoFitWidth(bounds, {
+          lon: info.centerLon,
+          lat: info.centerLat,
+        }),
+        bounds,
       }
       cameraFramedForRef.current = bounds
       viewer.scene.requestRender()
@@ -1750,7 +1801,7 @@ export default function Preview3D({
       } catch {}
       return true
     },
-    [selectionBounds, cancelDive, ensureOrthographic],
+    [selectionBounds, cancelDive, ensureOrthographic, computeOrthoFitWidth],
   )
 
   // 真上から既定の斜め視点へ傾けながら、平行投影の幅を引き戻す（ダイブの着地）。
@@ -1788,6 +1839,35 @@ export default function Preview3D({
           diveRafRef.current = null
           activeViewer.camera.lookAtTransform(Matrix4.IDENTITY)
           activeViewer.scene.requestRender()
+          // 着地後に画面外へはみ出さないよう、幅が足りなければ短く広げる。
+          const fitWidth = computeOrthoFitWidth(state.bounds, {
+            lon: state.centerLon,
+            lat: state.centerLat,
+          })
+          const currentFrustum = activeViewer.camera.frustum as OrthographicFrustum
+          const fromWidth = currentFrustum.width ?? fitWidth
+          if (fitWidth > fromWidth) {
+            const settleStart = performance.now()
+            const settleStep = (settleNow: number): void => {
+              const settleViewer = viewerRef.current
+              if (!settleViewer || settleViewer.isDestroyed()) {
+                diveRafRef.current = null
+                return
+              }
+              const settleT = Math.min(1, Math.max(0, (settleNow - settleStart) / 300))
+              try {
+                ;(settleViewer.camera.frustum as OrthographicFrustum).width =
+                  fromWidth + (fitWidth - fromWidth) * settleT
+              } catch {}
+              settleViewer.scene.requestRender()
+              if (settleT < 1) {
+                diveRafRef.current = requestAnimationFrame(settleStep)
+              } else {
+                diveRafRef.current = null
+              }
+            }
+            diveRafRef.current = requestAnimationFrame(settleStep)
+          }
           try {
             window.dispatchEvent(
               new CustomEvent('preview:viewChange', {
@@ -1802,7 +1882,7 @@ export default function Preview3D({
       diveRafRef.current = requestAnimationFrame(step)
       return true
     },
-    [cancelDive],
+    [cancelDive, computeOrthoFitWidth],
   )
 
   void PerspectiveFrustum

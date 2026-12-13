@@ -215,6 +215,9 @@ function coverageApiBase(): string {
   return ''
 }
 
+const DIVE_DARKEN_SOURCE_ID = 'dive-darken-source'
+const DIVE_DARKEN_LAYER_ID = 'dive-darken-layer'
+
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>(loadStoredTab)
   const [previewMounted, setPreviewMounted] = useState(activeTab === 'preview')
@@ -226,6 +229,20 @@ function App() {
   const enteringPreviewRef = useRef(false)
   const diveGenerationRef = useRef(0)
   const diveTimersRef = useRef<number[]>([])
+  const diveDarkenMapRef = useRef<MapLibreMap | null>(null)
+  const diveDarkenMoveRef = useRef<(() => void) | null>(null)
+  const removeDiveDarken = useCallback((): void => {
+    const map = diveDarkenMapRef.current
+    diveDarkenMapRef.current = null
+    const onMove = diveDarkenMoveRef.current
+    diveDarkenMoveRef.current = null
+    if (!map) return
+    if (onMove) map.off('move', onMove)
+    try {
+      if (map.getLayer(DIVE_DARKEN_LAYER_ID)) map.removeLayer(DIVE_DARKEN_LAYER_ID)
+      if (map.getSource(DIVE_DARKEN_SOURCE_ID)) map.removeSource(DIVE_DARKEN_SOURCE_ID)
+    } catch {}
+  }, [])
   const [isExporting, setIsExporting] = useState(false)
   // Preview3D の重い処理（最終形状・断面・中空シェル）が進行中か。
   const [previewBusy, setPreviewBusy] = useState(false)
@@ -447,6 +464,7 @@ function App() {
       enteringPreviewRef.current = false
       for (const id of diveTimersRef.current) window.clearTimeout(id)
       diveTimersRef.current = []
+      removeDiveDarken()
     }
   }, [])
 
@@ -457,9 +475,10 @@ function App() {
     enteringPreviewRef.current = false
     for (const id of diveTimersRef.current) window.clearTimeout(id)
     diveTimersRef.current = []
+    removeDiveDarken()
     setEnteringPreview(false)
     setPreviewRevealed(false)
-  }, [selectionBounds])
+  }, [selectionBounds, removeDiveDarken])
 
   // リロード後も選択範囲を復元する（プレビューが空に見えるのを防ぐ）。
   const restoredSelectionRef = useRef(false)
@@ -1190,48 +1209,104 @@ function App() {
     const targetZoom = Math.min(fitZoom + 0.72, map.getMaxZoom())
     const easeInOutCubic = (t: number): number =>
       t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+    removeDiveDarken()
+    try {
+      const outer: [number, number][] = [
+        [-180, -85],
+        [180, -85],
+        [180, 85],
+        [-180, 85],
+        [-180, -85],
+      ]
+      const hole: [number, number][] = [
+        [bounds.west, bounds.south],
+        [bounds.west, bounds.north],
+        [bounds.east, bounds.north],
+        [bounds.east, bounds.south],
+        [bounds.west, bounds.south],
+      ]
+      map.addSource(DIVE_DARKEN_SOURCE_ID, {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'Polygon', coordinates: [outer, hole] },
+            },
+          ],
+        },
+      })
+      map.addLayer({
+        id: DIVE_DARKEN_LAYER_ID,
+        type: 'fill',
+        source: DIVE_DARKEN_SOURCE_ID,
+        paint: { 'fill-color': '#0a0e16', 'fill-opacity': 0 },
+      })
+      const onMove = (): void => {
+        const range = targetZoom - fitZoom
+        const p = range > 0 ? Math.min(1, Math.max(0, (map.getZoom() - fitZoom) / range)) : 1
+        try {
+          map.setPaintProperty(DIVE_DARKEN_LAYER_ID, 'fill-opacity', 0.55 * p)
+        } catch {}
+      }
+      diveDarkenMapRef.current = map
+      diveDarkenMoveRef.current = onMove
+      map.on('move', onMove)
+      onMove()
+    } catch {}
     map.flyTo({ center, zoom: targetZoom, duration: 1150, easing: easeInOutCubic, essential: true })
     const timers: number[] = []
-    timers.push(
-      window.setTimeout(() => {
-        if (diveGenerationRef.current !== generation) return
-        const cesiumCanvas = (
-          window as unknown as { __cesiumViewer?: { canvas?: HTMLCanvasElement } }
-        ).__cesiumViewer?.canvas
-        const cesiumW = cesiumCanvas?.clientWidth || map.getCanvas().clientWidth
-        const cesiumH = cesiumCanvas?.clientHeight || map.getCanvas().clientHeight
-        const visible = map.getBounds()
-        const selLat = (bounds.south + bounds.north) / 2
-        const selLon = (bounds.west + bounds.east) / 2
-        const radPerDeg = Math.PI / 180
-        const metersPerDegLat = radPerDeg * 6371000
-        const metersPerDegLon = metersPerDegLat * Math.cos(selLat * radPerDeg)
-        const metersPerPixel =
-          ((visible.getEast() - visible.getWest()) * metersPerDegLon) /
-          Math.max(1, map.getCanvas().clientWidth)
-        const selPx = map.project([selLon, selLat])
-        const info = {
-          centerLon: selLon - ((selPx.x - cesiumW / 2) * metersPerPixel) / metersPerDegLon,
-          centerLat: selLat + ((selPx.y - cesiumH / 2) * metersPerPixel) / metersPerDegLat,
-          frustumWidthMeters: Math.max(metersPerPixel * cesiumW, 1),
-        }
-        if (controls.prepareDiveView?.(info)) {
-          controls.diveToOverview?.(0.95)
-        }
-        setPreviewRevealed(true)
-      }, 800),
-    )
-    timers.push(
-      window.setTimeout(() => {
-        if (diveGenerationRef.current !== generation) return
-        enteringPreviewRef.current = false
-        diveTimersRef.current = []
-        setEnteringPreview(false)
-        setPreviewRevealed(false)
-        setActiveTab('preview')
-        tabRefs.current.preview?.focus()
-      }, 1800),
-    )
+    const handoffZoom = fitZoom + (targetZoom - fitZoom) * 0.7
+    let handedOff = false
+    const onMove = (): void => {
+      if (map.getZoom() >= handoffZoom) handOff()
+    }
+    const handOff = (): void => {
+      map.off('move', onMove)
+      map.off('moveend', handOff)
+      if (handedOff || diveGenerationRef.current !== generation) return
+      handedOff = true
+      const cesiumCanvas = (
+        window as unknown as { __cesiumViewer?: { canvas?: HTMLCanvasElement } }
+      ).__cesiumViewer?.canvas
+      const cesiumW = cesiumCanvas?.clientWidth || map.getCanvas().clientWidth
+      const cesiumH = cesiumCanvas?.clientHeight || map.getCanvas().clientHeight
+      const visible = map.getBounds()
+      const selLat = (bounds.south + bounds.north) / 2
+      const selLon = (bounds.west + bounds.east) / 2
+      const radPerDeg = Math.PI / 180
+      const metersPerDegLat = radPerDeg * 6371000
+      const metersPerDegLon = metersPerDegLat * Math.cos(selLat * radPerDeg)
+      const metersPerPixel =
+        ((visible.getEast() - visible.getWest()) * metersPerDegLon) /
+        Math.max(1, map.getCanvas().clientWidth)
+      const selPx = map.project([selLon, selLat])
+      const info = {
+        centerLon: selLon - ((selPx.x - cesiumW / 2) * metersPerPixel) / metersPerDegLon,
+        centerLat: selLat + ((selPx.y - cesiumH / 2) * metersPerPixel) / metersPerDegLat,
+        frustumWidthMeters: Math.max(metersPerPixel * cesiumW, 1),
+      }
+      if (controls.prepareDiveView?.(info)) {
+        controls.diveToOverview?.(0.95)
+      }
+      setPreviewRevealed(true)
+      timers.push(
+        window.setTimeout(() => {
+          if (diveGenerationRef.current !== generation) return
+          enteringPreviewRef.current = false
+          diveTimersRef.current = []
+          removeDiveDarken()
+          setEnteringPreview(false)
+          setPreviewRevealed(false)
+          setActiveTab('preview')
+          tabRefs.current.preview?.focus()
+        }, 1150),
+      )
+    }
+    map.on('move', onMove)
+    map.once('moveend', handOff)
     diveTimersRef.current = timers
   }, [handleTabChange, mapLibreMap, previewReady, selectionBounds])
   const handleSelectOnMap = useCallback(() => {
