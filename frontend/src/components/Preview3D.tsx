@@ -204,6 +204,9 @@ const CAMERA_GROUND_CLEARANCE = 2
 // 下から覗けるよう、地表クランプを底面厚み+この値だけ緩める。
 const CAMERA_UNDER_CLEARANCE = 0.5
 
+/* プリセット視点（真上/斜めなど）へ飛ぶアニメーション時間（秒）。 */
+const PRESET_VIEW_ANIM_SEC = 0.7
+
 // 刻印モード: 面ビューへの切替・モード終了時の視点復帰アニメーション時間(ms)。
 const ENGRAVING_CAMERA_ANIM_MS = 500
 // 刻印モードの自前ズーム感度（1ノッチ=deltaY 100 で約1.1倍）。
@@ -1666,10 +1669,11 @@ export default function Preview3D({
   }, [selectionBounds, ensureOrthographic, computeOrthoFitWidth])
 
   const applyPresetView = useCallback(
-    (headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean }) => {
+    (headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean; animate?: boolean }) => {
       const viewer = viewerRef.current
       if (!viewer) return
       const bounds = selectionBounds
+      const animate = !!opts?.animate && !!bounds && !prefersReducedMotion()
       if (!bounds) {
         viewer.camera.setView({
           orientation: {
@@ -1700,34 +1704,48 @@ export default function Preview3D({
       cameraFramedForRef.current = bounds
 
       const useTop = opts?.useTop || pitchDeg === -90
+      const targetOrientation = {
+        heading: CesiumMath.toRadians(headingDeg),
+        pitch: CesiumMath.toRadians(pitchDeg),
+        roll: 0,
+      }
       if (useTop) {
-        viewer.camera.setView({
-          destination: Cartesian3.fromDegrees(flyLon, flyLat, cameraHeight),
-          orientation: {
-            heading: CesiumMath.toRadians(headingDeg),
-            pitch: CesiumMath.toRadians(pitchDeg),
-            roll: 0,
-          },
-        })
+        const destination = Cartesian3.fromDegrees(flyLon, flyLat, cameraHeight)
+        if (animate) {
+          viewer.camera.flyTo({
+            destination,
+            orientation: targetOrientation,
+            duration: PRESET_VIEW_ANIM_SEC,
+          })
+        } else {
+          viewer.camera.setView({ destination, orientation: targetOrientation })
+        }
       } else if (terrainBoundingSphereRef.current) {
-        viewer.camera.viewBoundingSphere(
-          terrainBoundingSphereRef.current,
-          new HeadingPitchRange(
-            CesiumMath.toRadians(headingDeg),
-            CesiumMath.toRadians(pitchDeg),
-            range,
-          ),
+        const offset = new HeadingPitchRange(
+          CesiumMath.toRadians(headingDeg),
+          CesiumMath.toRadians(pitchDeg),
+          range,
         )
-        viewer.camera.lookAtTransform(Matrix4.IDENTITY)
+        if (animate) {
+          viewer.camera.flyToBoundingSphere(terrainBoundingSphereRef.current, {
+            duration: PRESET_VIEW_ANIM_SEC,
+            offset,
+          })
+        } else {
+          viewer.camera.viewBoundingSphere(terrainBoundingSphereRef.current, offset)
+          viewer.camera.lookAtTransform(Matrix4.IDENTITY)
+        }
       } else {
-        viewer.camera.setView({
-          destination: Cartesian3.fromDegrees(flyLon, flyLat, range),
-          orientation: {
-            heading: CesiumMath.toRadians(headingDeg),
-            pitch: CesiumMath.toRadians(pitchDeg),
-            roll: 0,
-          },
-        })
+        const destination = Cartesian3.fromDegrees(flyLon, flyLat, range)
+        if (animate) {
+          viewer.camera.flyTo({
+            destination,
+            orientation: targetOrientation,
+            duration: PRESET_VIEW_ANIM_SEC,
+          })
+        } else {
+          viewer.camera.setView({ destination, orientation: targetOrientation })
+        }
       }
       viewer.scene.requestRender()
       try {
@@ -4222,6 +4240,7 @@ export default function Preview3D({
       shellThickness,
       hollowBuildings,
       splitAtGround,
+      terrainHeightScale,
       engraving,
     })
 
@@ -5022,6 +5041,7 @@ export default function Preview3D({
             background: displayWasActive,
           })
         },
+        terrainHeightScaleRef.current,
       )
       const { mesh, warnings, terrainMesh } = built
       const builtSplit = splitOf(built)
@@ -5125,6 +5145,8 @@ export default function Preview3D({
         },
         bounds,
         finalShapeExportOptions(),
+        undefined,
+        terrainHeightScaleRef.current,
       )
       const { mesh, warnings, terrainMesh } = built
       const builtSplit = splitOf(built)
@@ -6003,7 +6025,7 @@ export default function Preview3D({
                   const preset = VIEW_PRESETS.find(([id]) => id === e.target.value)
                   if (!preset) return
                   const [, , h, p, top] = preset
-                  applyPresetView(h, p, { useTop: !!top })
+                  applyPresetView(h, p, { useTop: !!top, animate: true })
                 }}
                 style={VIEW_CONTROL_STYLE}
               >
@@ -6018,7 +6040,7 @@ export default function Preview3D({
                 <button
                   key={id}
                   data-testid={`view-preset-${id}`}
-                  onClick={() => applyPresetView(h, p, { useTop: !!top })}
+                  onClick={() => applyPresetView(h, p, { useTop: !!top, animate: true })}
                   style={VIEW_CONTROL_STYLE}
                 >
                   {label}

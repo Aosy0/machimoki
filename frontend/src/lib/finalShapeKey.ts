@@ -24,6 +24,8 @@ export interface FinalShapeGeometryParams {
   shellThickness?: number
   hollowBuildings?: boolean
   splitAtGround?: boolean
+  /** プレビュー専用の地形高さ倍率。1（等倍）は未指定と同じキーにする。 */
+  terrainHeightScale?: number
   /**
    * 形状に含めるレイヤー（例 'brid,tran'）。未指定は空文字。
    * プレビューの最終形状はレイヤーを含めないため、層を含む形状をキャッシュする
@@ -59,6 +61,8 @@ export function finalShapeGeometryKey(params: FinalShapeGeometryParams): string 
     shellThickness: params.shellThickness ?? null,
     hollowBuildings: params.hollowBuildings ?? true,
     splitAtGround: params.splitAtGround ?? false,
+    terrainHeightScale:
+      params.terrainHeightScale === 1 ? null : (params.terrainHeightScale ?? null),
     layers: params.layers ?? '',
     engraving: params.engraving?.enabled ? params.engraving : null,
   })

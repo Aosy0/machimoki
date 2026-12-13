@@ -724,12 +724,19 @@ function ParameterPanel({
                         sliderToHeightScale(Number(e.target.value)),
                       )
                     }
+                    disabled={buildingsVisible}
+                    aria-describedby={buildingsVisible ? idOf('height-scale-reason') : undefined}
                     aria-valuetext={terrainHeightScale.toFixed(1) + '倍'}
                     style={{ width: '100%' }}
                   />
+                  {buildingsVisible && (
+                    <p id={idOf('height-scale-reason')} style={noteStyle}>
+                      建物を表示している間は変更できません（「地形のみ」表示で変更できます）
+                    </p>
+                  )}
                   {terrainHeightScale !== 1 && (
                     <p style={noteStyle}>
-                      プレビューでの誇張表示です。エクスポート形状は変わりません（建物との位置関係も変わります）
+                      プレビュー（最終形状・断面表示も）での誇張表示です。エクスポート形状は変わりません（地形だけが伸びるため建物との位置関係も変わります）
                     </p>
                   )}
                 </div>

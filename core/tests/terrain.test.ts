@@ -5,6 +5,7 @@ import {
   sampleTerrainGrid,
 } from '../src/terrain';
 import type { Bounds } from '../src/types';
+import { scaleTerrainSampleHeights } from '../src/terrainSample';
 
 vi.mock('cesium', () => {
   class Cartesian3 {
@@ -260,6 +261,22 @@ describe('terrain sample reuse (sample + slab)', () => {
     // 厚み変更後の結果は都度サンプリングした場合と完全一致。
     expect(thick25.indices).toEqual(direct25.indices);
     expect(thick25.positions).toEqual(direct25.positions);
+  });
+
+  it('scaleTerrainSampleHeights は最低点を基点に高さだけを誇張し元のサンプルを変更しない', async () => {
+    const sample = await sampleTerrainGrid(bounds, 4, false);
+    const scaled = scaleTerrainSampleHeights(sample, 3);
+    const pivot = sample.minTopY;
+    expect(scaled.minTopY).toBe(pivot);
+    expect(scaled.topYValues.length).toBe(sample.topYValues.length);
+    for (let i = 0; i < sample.topYValues.length; i++) {
+      expect(scaled.topYValues[i]).toBeCloseTo(pivot + (sample.topYValues[i] - pivot) * 3, 10);
+      expect(scaled.topPositions[i * 3 + 1]).toBe(scaled.topYValues[i]);
+      expect(scaled.topPositions[i * 3]).toBe(sample.topPositions[i * 3]);
+      expect(scaled.topPositions[i * 3 + 2]).toBe(sample.topPositions[i * 3 + 2]);
+    }
+    expect(scaled.topPositions).not.toBe(sample.topPositions);
+    expect(scaleTerrainSampleHeights(sample, 1)).toBe(sample);
   });
 
   it('flattenBottom の変更も同じサンプルから完全一致で構築できる', async () => {

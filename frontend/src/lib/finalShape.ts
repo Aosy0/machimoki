@@ -110,6 +110,7 @@ export function buildFinalShapeInWorker(
   bounds: Bounds,
   options: ExportOptions,
   onProgress?: (message: string) => void,
+  terrainHeightScale?: number,
 ): Promise<FinalShapeResult> {
   return new Promise((resolve, reject) => {
     const activeWorker = getWorker()
@@ -125,6 +126,7 @@ export function buildFinalShapeInWorker(
       terrainSample: sendTerrain ? dataset.terrainSample : undefined,
       bounds,
       options,
+      terrainHeightScale: terrainHeightScale ?? 1,
     }
     if (sendBuilding) sentBuildingKey = dataset.buildingKey
     if (sendTerrain) sentTerrainKey = dataset.terrainKey

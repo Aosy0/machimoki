@@ -29,6 +29,14 @@ describe('finalShapeGeometryKey', () => {
     expect(JSON.parse(both).layers).toBe('brid,tran')
   })
 
+  it('terrainHeightScale が違えば別キーになり、1 は未指定と同じ', () => {
+    const one = finalShapeGeometryKey({ ...base, terrainHeightScale: 1 })
+    const two = finalShapeGeometryKey({ ...base, terrainHeightScale: 2 })
+    expect(one).toBe(finalShapeGeometryKey(base))
+    expect(two).not.toBe(one)
+    expect(JSON.parse(two).terrainHeightScale).toBe(2)
+  })
+
   it('キーのバージョンは 13', () => {
     expect(FINAL_SHAPE_CACHE_VERSION).toBe(13)
     expect(JSON.parse(finalShapeGeometryKey(base)).v).toBe(13)

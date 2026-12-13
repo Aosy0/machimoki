@@ -64,3 +64,21 @@ export function buildTerrainSlabFromSample(
     indices: buildSlabIndices(sample.gridSize),
   }
 }
+
+/**
+ * 地形サンプルの高さだけを倍率で誇張したコピーを返す（プレビュー専用）。
+ * 最低点 (minTopY) を基点にするため土台の高さは変わらず、元のサンプルは変更しない。
+ * 倍率 1 のときは元のサンプルをそのまま返す。
+ */
+export function scaleTerrainSampleHeights(sample: TerrainSample, scale: number): TerrainSample {
+  if (scale === 1) return sample
+  const topPositions = Float64Array.from(sample.topPositions)
+  const topYValues = Float64Array.from(sample.topYValues)
+  const pivot = sample.minTopY
+  for (let i = 0; i < topYValues.length; i++) {
+    const y = pivot + (topYValues[i] - pivot) * scale
+    topYValues[i] = y
+    topPositions[i * 3 + 1] = y
+  }
+  return { ...sample, topPositions, topYValues }
+}

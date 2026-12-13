@@ -3,7 +3,11 @@ import wasmUrl from 'manifold-3d/manifold.wasm?url'
 import engravingFontUrl from '../../../core/assets/MPLUS1p-Bold.ttf?url'
 import { buildPrintableGeometryFromMeshes } from '../../../core/src/pipelineUtils.ts'
 import { setEngravingFontProvider } from '../../../core/src/engraving/fontProvider.ts'
-import { buildTerrainSlabFromSample, type TerrainSample } from '../../../core/src/terrainSample.ts'
+import {
+  buildTerrainSlabFromSample,
+  scaleTerrainSampleHeights,
+  type TerrainSample,
+} from '../../../core/src/terrainSample.ts'
 import type { Bounds, ExportOptions, RawMesh } from '../../../core/src/types.ts'
 
 setWasmUrl(wasmUrl)
@@ -28,6 +32,8 @@ export type FinalShapeWorkerRequest = {
   terrainSample?: TerrainSample | null
   bounds: Bounds
   options: ExportOptions
+  /** プレビュー専用の地形高さ倍率（エクスポートでは未設定で等倍） */
+  terrainHeightScale?: number
 }
 
 export type FinalShapeWorkerResponse =
@@ -82,8 +88,12 @@ self.onmessage = async (e: MessageEvent<FinalShapeWorkerRequest>) => {
       const slabStart = performance.now()
       const scale = options.scale ?? 1
       const thicknessMeters = options.terrainThickness / (scale * 1000)
+      const sampleForSlab =
+        msg.terrainHeightScale && msg.terrainHeightScale !== 1
+          ? scaleTerrainSampleHeights(storedTerrainSample, msg.terrainHeightScale)
+          : storedTerrainSample
       terrainMesh = buildTerrainSlabFromSample(
-        storedTerrainSample,
+        sampleForSlab,
         thicknessMeters,
         options.flattenBottom,
       )
