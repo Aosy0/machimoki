@@ -1047,6 +1047,19 @@ export default function Preview3D({
   >(null)
   // 真上視点から既定の斜め視点へアニメーションする（Appのボタン用）。
   const flyToOverviewRef = useRef<((durationSec?: number) => boolean) | null>(null)
+  // ダイブ遷移（Appのボタンから平行投影のまま斜め視点へ）。
+  const prepareDiveViewRef = useRef<
+    ((info: { centerLon: number; centerLat: number; frustumWidthMeters: number }) => boolean) | null
+  >(null)
+  const diveToOverviewRef = useRef<((durationSec?: number) => boolean) | null>(null)
+  const diveRafRef = useRef<number | null>(null)
+  const diveStateRef = useRef<{
+    centerLon: number
+    centerLat: number
+    heightMeters: number
+    startWidthMeters: number
+    landingWidthMeters: number
+  } | null>(null)
   // 刻印面ビュー（最新クロージャを window API から呼ぶための ref）。
   const viewEngravingFaceRef = useRef<((face: EngravingFace) => boolean) | null>(null)
   // 直近に適用した刻印面（動作確認用。完成形状が非表示になったら null に戻す）。
@@ -1513,6 +1526,24 @@ export default function Preview3D({
     notifyBusy()
   }
 
+  // 平行投影へ切り替える（既に平行投影なら何もしない）。幅は呼び出し側で決める。
+  const ensureOrthographic = useCallback((): boolean => {
+    const viewer = viewerRef.current
+    if (!viewer) return false
+    if (isOrthographicRef.current) return true
+    viewer.camera.switchToOrthographicFrustum()
+    // 平行投影では Cesium 既定のズームが効かないため、wheel→frustum.width へ差し替える
+    orthoWheelCleanupRef.current = attachOrthographicZoom(viewer)
+    isOrthographicRef.current = true
+    setIsOrthographic(true)
+    try {
+      window.dispatchEvent(
+        new CustomEvent('preview:projectionChange', { detail: { mode: 'orthographic' } }),
+      )
+    } catch {}
+    return true
+  }, [])
+
   const toggleProjection = useCallback(() => {
     const viewer = viewerRef.current
     if (!viewer) return
@@ -1532,7 +1563,7 @@ export default function Preview3D({
         )
       } catch {}
     } else {
-      viewer.camera.switchToOrthographicFrustum()
+      ensureOrthographic()
       if (selectionBounds) {
         const lat = (selectionBounds.north + selectionBounds.south) / 2
         const wM =
@@ -1547,18 +1578,9 @@ export default function Preview3D({
           ;(viewer.camera.frustum as OrthographicFrustum).width = Math.max(maxDim * 1.6, 300)
         } catch {}
       }
-      // 平行投影では Cesium 既定のズームが効かないため、wheel→frustum.width へ差し替える
-      orthoWheelCleanupRef.current = attachOrthographicZoom(viewer)
-      isOrthographicRef.current = true
-      setIsOrthographic(true)
-      try {
-        window.dispatchEvent(
-          new CustomEvent('preview:projectionChange', { detail: { mode: 'orthographic' } }),
-        )
-      } catch {}
     }
     viewer.scene.requestRender()
-  }, [selectionBounds])
+  }, [selectionBounds, ensureOrthographic])
 
   const applyPresetView = useCallback(
     (headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean }) => {
@@ -1678,10 +1700,124 @@ export default function Preview3D({
     [selectionBounds],
   )
 
+  const cancelDive = useCallback((): void => {
+    if (diveRafRef.current !== null) {
+      cancelAnimationFrame(diveRafRef.current)
+      diveRafRef.current = null
+    }
+  }, [])
+
+  // ダイブの受け渡し: 地図の表示矩形に合わせた真上・平行投影へ置く。
+  const prepareDiveView = useCallback(
+    (info: { centerLon: number; centerLat: number; frustumWidthMeters: number }): boolean => {
+      const viewer = viewerRef.current
+      const bounds = selectionBounds
+      if (!viewer || !bounds || engravingEditActiveRef.current) return false
+      cancelDive()
+      if (!ensureOrthographic()) return false
+      const lat = (bounds.north + bounds.south) / 2
+      const wM =
+        Math.abs(bounds.east - bounds.west) *
+        (Math.PI / 180) *
+        6371000 *
+        Math.cos((lat * Math.PI) / 180)
+      const hM = Math.abs(bounds.north - bounds.south) * (Math.PI / 180) * 6371000
+      const maxDim = Math.max(wM, hM)
+      const heightMeters = Math.max(maxDim * 2.2, 300)
+      viewer.camera.setView({
+        destination: Cartesian3.fromDegrees(info.centerLon, info.centerLat, heightMeters),
+        orientation: { heading: 0, pitch: CesiumMath.toRadians(-90), roll: 0 },
+      })
+      const startWidthMeters = Math.max(info.frustumWidthMeters, 1)
+      try {
+        ;(viewer.camera.frustum as OrthographicFrustum).width = startWidthMeters
+      } catch {}
+      diveStateRef.current = {
+        centerLon: info.centerLon,
+        centerLat: info.centerLat,
+        heightMeters,
+        startWidthMeters,
+        landingWidthMeters: Math.max(maxDim * 1.6, 300),
+      }
+      cameraFramedForRef.current = bounds
+      viewer.scene.requestRender()
+      try {
+        window.dispatchEvent(
+          new CustomEvent('preview:viewChange', {
+            detail: { headingDeg: 0, pitchDeg: -90, opts: { dive: true } },
+          }),
+        )
+      } catch {}
+      return true
+    },
+    [selectionBounds, cancelDive, ensureOrthographic],
+  )
+
+  // 真上から既定の斜め視点へ傾けながら、平行投影の幅を引き戻す（ダイブの着地）。
+  const diveToOverview = useCallback(
+    (durationSec = 0.95): boolean => {
+      const viewer = viewerRef.current
+      const state = diveStateRef.current
+      if (!viewer || !state || !(viewer.camera.frustum instanceof OrthographicFrustum)) return false
+      cancelDive()
+      const target = Cartesian3.fromDegrees(state.centerLon, state.centerLat, 0)
+      const durationMs = Math.max(0, durationSec * 1000)
+      const startTime = performance.now()
+      const step = (now: number): void => {
+        const activeViewer = viewerRef.current
+        if (!activeViewer || activeViewer.isDestroyed()) {
+          diveRafRef.current = null
+          return
+        }
+        const t = durationMs <= 0 ? 1 : Math.min(1, Math.max(0, (now - startTime) / durationMs))
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+        activeViewer.camera.lookAt(
+          target,
+          new HeadingPitchRange(
+            CesiumMath.toRadians(35 * eased),
+            CesiumMath.toRadians(-90 + 45 * eased),
+            state.heightMeters,
+          ),
+        )
+        try {
+          ;(activeViewer.camera.frustum as OrthographicFrustum).width =
+            state.startWidthMeters + (state.landingWidthMeters - state.startWidthMeters) * eased
+        } catch {}
+        activeViewer.scene.requestRender()
+        if (t >= 1) {
+          diveRafRef.current = null
+          activeViewer.camera.lookAtTransform(Matrix4.IDENTITY)
+          activeViewer.scene.requestRender()
+          try {
+            window.dispatchEvent(
+              new CustomEvent('preview:viewChange', {
+                detail: { headingDeg: 35, pitchDeg: -45, opts: { dive: true } },
+              }),
+            )
+          } catch {}
+          return
+        }
+        diveRafRef.current = requestAnimationFrame(step)
+      }
+      diveRafRef.current = requestAnimationFrame(step)
+      return true
+    },
+    [cancelDive],
+  )
+
   void PerspectiveFrustum
   toggleProjectionRef.current = toggleProjection
   applyPresetViewRef.current = applyPresetView
   flyToOverviewRef.current = flyToOverview
+  prepareDiveViewRef.current = prepareDiveView
+  diveToOverviewRef.current = diveToOverview
+
+  // 選択範囲が変わったら進行中のダイブを止める。
+  useEffect(() => {
+    return () => {
+      cancelDive()
+    }
+  }, [selectionBounds, cancelDive])
 
   // 表示リセット: カメラがモデル画面外へ飛んだときに既定の斜め視点へ戻す。
   // 最終形状/断面の表示中は完成メッシュのバウンディングスフィアへ合わせる。
@@ -1715,6 +1851,12 @@ export default function Preview3D({
       setView: (headingDeg: number, pitchDeg: number, opts?: any) =>
         applyPresetViewRef.current?.(headingDeg, pitchDeg, opts),
       flyToOverview: (durationSec?: number) => flyToOverviewRef.current?.(durationSec) ?? false,
+      prepareDiveView: (info: {
+        centerLon: number
+        centerLat: number
+        frustumWidthMeters: number
+      }) => prepareDiveViewRef.current?.(info) ?? false,
+      diveToOverview: (durationSec?: number) => diveToOverviewRef.current?.(durationSec) ?? false,
       getProjection: () => (isOrthographicRef.current ? 'orthographic' : 'perspective'),
       isOrthographic: () => isOrthographicRef.current,
       // 動作確認用: 完成形状表示中に指定面の正面へカメラを向ける。
@@ -1910,6 +2052,12 @@ export default function Preview3D({
       setView: (headingDeg: number, pitchDeg: number, opts?: any) =>
         applyPresetViewRef.current?.(headingDeg, pitchDeg, opts),
       flyToOverview: (durationSec?: number) => flyToOverviewRef.current?.(durationSec) ?? false,
+      prepareDiveView: (info: {
+        centerLon: number
+        centerLat: number
+        frustumWidthMeters: number
+      }) => prepareDiveViewRef.current?.(info) ?? false,
+      diveToOverview: (durationSec?: number) => diveToOverviewRef.current?.(durationSec) ?? false,
       getProjection: () => (isOrthographicRef.current ? 'orthographic' : 'perspective'),
       isOrthographic: () => isOrthographicRef.current,
       // 動作確認用: 完成形状表示中に指定面の正面へカメラを向ける。

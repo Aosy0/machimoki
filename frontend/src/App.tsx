@@ -220,6 +220,12 @@ function App() {
   const [previewMounted, setPreviewMounted] = useState(activeTab === 'preview')
   // 3Dプレビューのベース表示ができ、選択ポップアップのボタンを押せる状態か。
   const [previewReady, setPreviewReady] = useState(false)
+  // ダイブ遷移中（3Dプレビューボタンを押してから着地まで）。
+  const [enteringPreview, setEnteringPreview] = useState(false)
+  const [previewRevealed, setPreviewRevealed] = useState(false)
+  const enteringPreviewRef = useRef(false)
+  const diveGenerationRef = useRef(0)
+  const diveTimersRef = useRef<number[]>([])
   const [isExporting, setIsExporting] = useState(false)
   // Preview3D の重い処理（最終形状・断面・中空シェル）が進行中か。
   const [previewBusy, setPreviewBusy] = useState(false)
@@ -434,6 +440,26 @@ function App() {
     const id = window.setTimeout(() => setPreviewMounted(true), 250)
     return () => window.clearTimeout(id)
   }, [selectionBounds, previewMounted])
+
+  useEffect(() => {
+    return () => {
+      diveGenerationRef.current += 1
+      enteringPreviewRef.current = false
+      for (const id of diveTimersRef.current) window.clearTimeout(id)
+      diveTimersRef.current = []
+    }
+  }, [])
+
+  // 遷移中に選択範囲が変わったらダイブを中止する。
+  useEffect(() => {
+    if (!enteringPreviewRef.current) return
+    diveGenerationRef.current += 1
+    enteringPreviewRef.current = false
+    for (const id of diveTimersRef.current) window.clearTimeout(id)
+    diveTimersRef.current = []
+    setEnteringPreview(false)
+    setPreviewRevealed(false)
+  }, [selectionBounds])
 
   // リロード後も選択範囲を復元する（プレビューが空に見えるのを防ぐ）。
   const restoredSelectionRef = useRef(false)
@@ -1115,17 +1141,99 @@ function App() {
   }, [])
   // タブ切替時にヘッダーのパネルを閉じる（別画面の内容が一瞬出ないように）。
   const handleTabChange = useCallback((tab: Tab) => {
+    if (enteringPreviewRef.current) return
     setHeaderPanel(null)
     setActiveTab(tab)
     if (tab === 'preview') setPreviewMounted(true)
   }, [])
-  // 導線ボタンからタブを切り替える。押した要素が隠れるため、切替先のタブへフォーカスを移す。
+  // 導線ボタンから3Dへ。ダイブ遷移で入る（フォールバック時は従来のタブ切替＋斜め視点）。
   const handleOpenPreview = useCallback(() => {
-    if (!previewReady) return
-    flyOnPreviewRef.current = true
-    handleTabChange('preview')
-    tabRefs.current.preview?.focus()
-  }, [handleTabChange, previewReady])
+    if (!previewReady || !selectionBounds || enteringPreviewRef.current) return
+    const bounds = selectionBounds
+    const map = mapLibreMap
+    const controls = (
+      window as unknown as {
+        __previewControls?: {
+          prepareDiveView?: (info: {
+            centerLon: number
+            centerLat: number
+            frustumWidthMeters: number
+          }) => boolean
+          diveToOverview?: (durationSec?: number) => boolean
+        }
+      }
+    ).__previewControls
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!map || !controls?.prepareDiveView || reducedMotion) {
+      flyOnPreviewRef.current = true
+      handleTabChange('preview')
+      tabRefs.current.preview?.focus()
+      return
+    }
+    const generation = ++diveGenerationRef.current
+    enteringPreviewRef.current = true
+    setEnteringPreview(true)
+    setPreviewRevealed(false)
+    setHeaderPanel(null)
+    const fitted = map.cameraForBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ] as [[number, number], [number, number]],
+      { padding: 56 },
+    ) as unknown as { center?: { lng: number; lat: number }; zoom?: number } | undefined
+    const center = fitted?.center ?? {
+      lng: (bounds.west + bounds.east) / 2,
+      lat: (bounds.south + bounds.north) / 2,
+    }
+    const fitZoom = fitted?.zoom ?? map.getZoom()
+    const targetZoom = Math.min(fitZoom + 0.72, map.getMaxZoom())
+    const easeInOutCubic = (t: number): number =>
+      t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+    map.flyTo({ center, zoom: targetZoom, duration: 1150, easing: easeInOutCubic, essential: true })
+    const timers: number[] = []
+    timers.push(
+      window.setTimeout(() => {
+        if (diveGenerationRef.current !== generation) return
+        const cesiumCanvas = (
+          window as unknown as { __cesiumViewer?: { canvas?: HTMLCanvasElement } }
+        ).__cesiumViewer?.canvas
+        const cesiumW = cesiumCanvas?.clientWidth || map.getCanvas().clientWidth
+        const cesiumH = cesiumCanvas?.clientHeight || map.getCanvas().clientHeight
+        const visible = map.getBounds()
+        const selLat = (bounds.south + bounds.north) / 2
+        const selLon = (bounds.west + bounds.east) / 2
+        const radPerDeg = Math.PI / 180
+        const metersPerDegLat = radPerDeg * 6371000
+        const metersPerDegLon = metersPerDegLat * Math.cos(selLat * radPerDeg)
+        const metersPerPixel =
+          ((visible.getEast() - visible.getWest()) * metersPerDegLon) /
+          Math.max(1, map.getCanvas().clientWidth)
+        const selPx = map.project([selLon, selLat])
+        const info = {
+          centerLon: selLon - ((selPx.x - cesiumW / 2) * metersPerPixel) / metersPerDegLon,
+          centerLat: selLat + ((selPx.y - cesiumH / 2) * metersPerPixel) / metersPerDegLat,
+          frustumWidthMeters: Math.max(metersPerPixel * cesiumW, 1),
+        }
+        if (controls.prepareDiveView?.(info)) {
+          controls.diveToOverview?.(0.95)
+        }
+        setPreviewRevealed(true)
+      }, 800),
+    )
+    timers.push(
+      window.setTimeout(() => {
+        if (diveGenerationRef.current !== generation) return
+        enteringPreviewRef.current = false
+        diveTimersRef.current = []
+        setEnteringPreview(false)
+        setPreviewRevealed(false)
+        setActiveTab('preview')
+        tabRefs.current.preview?.focus()
+      }, 1800),
+    )
+    diveTimersRef.current = timers
+  }, [handleTabChange, mapLibreMap, previewReady, selectionBounds])
   const handleSelectOnMap = useCallback(() => {
     handleTabChange('map')
     tabRefs.current.map?.focus()
@@ -1483,7 +1591,13 @@ function App() {
             position: 'absolute',
             top: 0,
             left: 0,
-            display: activeTab === 'map' ? 'block' : 'none',
+            zIndex: 1,
+            // ダイブ遷移中は3Dパネルの下で表示し続ける（display切替だと両キャンバスが潰れる）。
+            display: 'block',
+            visibility: enteringPreview ? 'visible' : activeTab === 'map' ? 'visible' : 'hidden',
+            pointerEvents: enteringPreview ? 'none' : activeTab === 'map' ? 'auto' : 'none',
+            opacity: enteringPreview && previewRevealed ? 0 : 1,
+            transition: enteringPreview ? 'opacity 450ms ease-out' : 'none',
           }}
         >
           <Map2D
@@ -1657,12 +1771,19 @@ function App() {
           style={{
             // 地図表示中も裏でマウントして先読みする。visibility なら
             // レイアウトサイズを保ったまま、操作と描画だけ止められる。
+            // ダイブ遷移中は地図の上に重ねて opacity で現す。
             display: previewMounted ? 'flex' : 'none',
-            visibility: activeTab === 'preview' ? 'visible' : 'hidden',
-            pointerEvents: activeTab === 'preview' ? 'auto' : 'none',
-            width: '100%',
-            height: '100%',
-            position: 'relative',
+            visibility: enteringPreview
+              ? 'visible'
+              : activeTab === 'preview'
+                ? 'visible'
+                : 'hidden',
+            pointerEvents: enteringPreview ? 'none' : activeTab === 'preview' ? 'auto' : 'none',
+            opacity: enteringPreview ? (previewRevealed ? 1 : 0) : 1,
+            transition: enteringPreview && previewRevealed ? 'opacity 450ms ease-out' : 'none',
+            position: 'absolute',
+            inset: 0,
+            zIndex: 2,
             flexDirection: isCompact ? 'column' : 'row',
           }}
         >
