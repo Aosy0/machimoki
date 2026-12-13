@@ -726,6 +726,8 @@ interface Preview3DProps {
   onPipelineStateChange?: (state: PipelineState) => void
   /** ベースプレビューの表示準備ができたか（選択ポップアップのボタン用）。 */
   onPreviewReadyChange?: (ready: boolean) => void
+  /** 地図へ戻る（範囲選択画面への遷移アニメーションを起動する）。 */
+  onReturnToMap?: () => void
   showTerrainImagery?: boolean
   terrainThickness?: number
   flattenBottom?: boolean
@@ -837,6 +839,7 @@ export default function Preview3D({
   lod,
   onPipelineStateChange,
   onPreviewReadyChange,
+  onReturnToMap,
   showTerrainImagery = false,
   terrainThickness = 10,
   flattenBottom = true,
@@ -1901,9 +1904,22 @@ export default function Preview3D({
       const viewer = viewerRef.current
       const bounds = selectionBounds
       if (!viewer || !bounds || engravingEditActiveRef.current) return false
-      if (!isOrthographicRef.current || !(viewer.camera.frustum instanceof OrthographicFrustum)) {
-        return false
+      if (!isOrthographicRef.current) {
+        // 透視投影から戻るときは、現在の見え方に合わせた幅で平行投影へ切り替える。
+        const exitTarget = Cartesian3.fromDegrees(info.centerLon, info.centerLat, 0)
+        const distanceToTarget = Cartesian3.distance(viewer.camera.position, exitTarget)
+        const frustum = viewer.camera.frustum as PerspectiveFrustum
+        const visibleWidth =
+          2 *
+          distanceToTarget *
+          Math.tan((frustum.fovy ?? Math.PI / 3) / 2) *
+          (frustum.aspectRatio ?? 1)
+        if (!ensureOrthographic()) return false
+        try {
+          ;(viewer.camera.frustum as OrthographicFrustum).width = Math.max(visibleWidth, 1)
+        } catch {}
       }
+      if (!(viewer.camera.frustum instanceof OrthographicFrustum)) return false
       cancelDive()
       exitStateRef.current = {
         centerLon: info.centerLon,
@@ -1912,7 +1928,7 @@ export default function Preview3D({
       }
       return true
     },
-    [selectionBounds, cancelDive],
+    [selectionBounds, cancelDive, ensureOrthographic],
   )
 
   const exitToTopDown = useCallback(
@@ -1931,7 +1947,8 @@ export default function Preview3D({
         new Cartesian3(),
       )
       const north = Cartesian3.cross(up, east, new Cartesian3())
-      const fromHeading = Math.atan2(Cartesian3.dot(fwd, east), Cartesian3.dot(fwd, north))
+      const rawHeading = Math.atan2(Cartesian3.dot(fwd, east), Cartesian3.dot(fwd, north))
+      const fromHeading = fromPitch < -1.54 ? 0 : rawHeading
       const headingDelta = Math.atan2(Math.sin(0 - fromHeading), Math.cos(0 - fromHeading))
       const distance = Cartesian3.distance(camPos, target)
       const fromWidth =
@@ -5887,6 +5904,22 @@ export default function Preview3D({
               pointerEvents: 'auto',
             }}
           >
+            {onReturnToMap && (
+              <button
+                type="button"
+                data-testid="return-to-map"
+                onClick={() => onReturnToMap()}
+                style={{
+                  ...VIEW_CONTROL_STYLE,
+                  background: 'var(--accent)',
+                  color: 'var(--accent-ink)',
+                  borderColor: 'var(--accent)',
+                  fontWeight: 600,
+                }}
+              >
+                ← 範囲選択に戻る
+              </button>
+            )}
             <select
               data-testid="gsi-style-select-preview"
               aria-label="地図スタイル"

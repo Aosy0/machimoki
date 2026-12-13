@@ -1443,6 +1443,18 @@ function App() {
   const handleSelectOnMap = useCallback(() => {
     startExitToMap()
   }, [startExitToMap])
+
+  // Escキーでも範囲選択へ戻る（プレビュー表示中のみ）。
+  useEffect(() => {
+    if (activeTab !== 'preview') return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (engravingMode) return
+      startExitToMap()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeTab, engravingMode, startExitToMap])
   // タブは左右キーとHome/Endで循環移動し、移動と同時に切り替える（automatic activation）。
   const handleTabKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLButtonElement>, tab: Tab) => {
@@ -2065,6 +2077,7 @@ function App() {
                 lod={parameters.lod}
                 onPipelineStateChange={setPipelineState}
                 onPreviewReadyChange={handlePreviewReadyChange}
+                onReturnToMap={startExitToMap}
                 showTerrainImagery={parameters.showTerrainImagery}
                 terrainThickness={parameters.terrainThickness}
                 flattenBottom={parameters.flattenBottom}
