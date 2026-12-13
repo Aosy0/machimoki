@@ -1248,7 +1248,7 @@ function App() {
         const range = targetZoom - fitZoom
         const p = range > 0 ? Math.min(1, Math.max(0, (map.getZoom() - fitZoom) / range)) : 1
         try {
-          map.setPaintProperty(DIVE_DARKEN_LAYER_ID, 'fill-opacity', 0.55 * p)
+          map.setPaintProperty(DIVE_DARKEN_LAYER_ID, 'fill-opacity', p)
         } catch {}
       }
       diveDarkenMapRef.current = map
@@ -1258,7 +1258,7 @@ function App() {
     } catch {}
     map.flyTo({ center, zoom: targetZoom, duration: 1150, easing: easeInOutCubic, essential: true })
     const timers: number[] = []
-    const handoffZoom = fitZoom + (targetZoom - fitZoom) * 0.7
+    const handoffZoom = fitZoom + (targetZoom - fitZoom) * 0.85
     let handedOff = false
     const onMove = (): void => {
       if (map.getZoom() >= handoffZoom) handOff()
@@ -1289,7 +1289,13 @@ function App() {
         frustumWidthMeters: Math.max(metersPerPixel * cesiumW, 1),
       }
       if (controls.prepareDiveView?.(info)) {
-        controls.diveToOverview?.(0.95)
+        // 真上モデルで一拍置いてから傾ける（A-1寄りのリズム）。
+        timers.push(
+          window.setTimeout(() => {
+            if (diveGenerationRef.current !== generation) return
+            controls.diveToOverview?.(0.95)
+          }, 300),
+        )
       }
       setPreviewRevealed(true)
       timers.push(
@@ -1302,7 +1308,7 @@ function App() {
           setPreviewRevealed(false)
           setActiveTab('preview')
           tabRefs.current.preview?.focus()
-        }, 1150),
+        }, 1450),
       )
     }
     map.on('move', onMove)
