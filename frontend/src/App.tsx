@@ -517,6 +517,9 @@ function App() {
   const preparedPreviewBoundsRef = useRef<SelectionBounds | null>(null)
   // ポップアップのボタンから開いたときだけ、3D側で視点アニメーションを走らせる。
   const flyOnPreviewRef = useRef(false)
+  // タブ選択からもダイブ遷移で入るための最新ハンドラ。
+  const openPreviewRef = useRef<() => void>(() => {})
+
   useEffect(() => {
     if (!selectionBounds) {
       setPreviewBounds(null)
@@ -1350,11 +1353,16 @@ function App() {
         startExitToMap()
         return
       }
+      if (tab === 'preview' && activeTabRef.current === 'map' && previewReady) {
+        // 直接切り替えると真上のまま固まって見えるため、導線ボタンと同じダイブで入る。
+        openPreviewRef.current()
+        return
+      }
       setHeaderPanel(null)
       setActiveTab(tab)
       if (tab === 'preview') setPreviewMounted(true)
     },
-    [startExitToMap],
+    [previewReady, startExitToMap],
   )
   // 導線ボタンから3Dへ。ダイブ遷移で入る（フォールバック時は従来のタブ切替＋斜め視点）。
   const handleOpenPreview = useCallback(() => {
@@ -1376,7 +1384,9 @@ function App() {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!map || !controls?.prepareDiveView || reducedMotion) {
       flyOnPreviewRef.current = true
-      handleTabChange('preview')
+      setHeaderPanel(null)
+      setActiveTab('preview')
+      setPreviewMounted(true)
       tabRefs.current.preview?.focus()
       return
     }
@@ -1441,6 +1451,10 @@ function App() {
     map.once('moveend', handOff)
     diveTimersRef.current = timers
   }, [handleTabChange, mapLibreMap, previewReady, selectionBounds])
+
+  useEffect(() => {
+    openPreviewRef.current = handleOpenPreview
+  }, [handleOpenPreview])
   const handleSelectOnMap = useCallback(() => {
     startExitToMap()
   }, [startExitToMap])
