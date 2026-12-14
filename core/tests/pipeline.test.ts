@@ -17,6 +17,7 @@ vi.mock('../src/manifoldOps.js', () => ({
   createManifoldFromMesh: vi.fn(),
   exportMeshWithTriangleColorsTo3MF: vi.fn(),
   exportMeshesToSTL: vi.fn(),
+  removeTinyShells: vi.fn((manifold: Manifold) => Promise.resolve(manifold)),
   unionManifolds: vi.fn(),
 }));
 

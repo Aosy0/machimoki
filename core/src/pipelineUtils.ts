@@ -34,6 +34,7 @@ import {
   exportMeshesToSTL,
   exportTo3MF,
   exportToSTL,
+  removeTinyShells,
   reserveVoidId,
   unionManifolds,
   voidSurfaceDirections,
@@ -1111,6 +1112,15 @@ async function buildPrintableGeometry(
       timings.engraving = performance.now() - engravingStart
     }
     onProgress?.(86, '最終形状: 仕上げ中…')
+
+    // ブール演算で残った微小な破片シェルを除去する。
+    {
+      const cleanupStart = performance.now()
+      const cleaned = await removeTinyShells(final)
+      final.delete()
+      final = cleaned
+      timings.shellCleanup = performance.now() - cleanupStart
+    }
 
     // 地形枠＋建物部分への分割。中空化後に分割するため、空洞は両パーツで
     // 開いたまま（枠は底面開口、建物部分は地表プレートの下面が開口）になる。

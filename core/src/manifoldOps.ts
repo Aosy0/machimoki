@@ -160,17 +160,16 @@ export async function createManifoldFromMesh(mesh: RawMesh): Promise<Manifold> {
   // merge() 前のインデックス比較では重複を検出できない。
   const deduped = dedupeMergedMesh(meshObj)
   if (deduped) {
-    try {
-      const dedupedMesh = new Mesh({
-        numProp: 3,
-        vertProperties: deduped.positions,
-        triVerts: deduped.indices,
-      })
-      dedupedMesh.merge()
-      return new ManifoldCtor(dedupedMesh)
-    } catch {
-      // 重複を残さないと閉じないタイルは、そのままのメッシュで作り直す。
-    }
+    // 重複面を残すと閉じるメッシュがあるが、元メッシュへ戻すと重なり合う
+    // シェルが作られて z-fighting の原因になる。重複除去後の非多様体は
+    // そのまま例外にして呼び出し側で扱う。
+    const dedupedMesh = new Mesh({
+      numProp: 3,
+      vertProperties: deduped.positions,
+      triVerts: deduped.indices,
+    })
+    dedupedMesh.merge()
+    return new ManifoldCtor(dedupedMesh)
   }
   return new ManifoldCtor(meshObj)
 }

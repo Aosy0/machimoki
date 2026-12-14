@@ -47,20 +47,11 @@ interface TileLike {
   computedTransform?: Matrix4
   _contentUri?: string
   _contentResource?: { url?: string }
-  _header?: { boundingVolume?: { region?: number[] } }
+  _header?: { boundingVolume?: { region?: number[] }; refine?: string }
 }
 
 function getTileContentUrl(tile: TileLike): string | undefined {
   return tile._contentUri ?? tile._contentResource?.url
-}
-
-function traverseTiles(tile: TileLike, callback: (tile: TileLike) => void): void {
-  callback(tile)
-  if (tile.children) {
-    for (const child of tile.children) {
-      traverseTiles(child, callback)
-    }
-  }
 }
 
 function tileIntersectsBounds(tile: TileLike, bounds: Bounds): boolean {
@@ -592,15 +583,11 @@ async function collectTilesetTiles(
   const rootTile = tileset.root as unknown as TileLike
   const tilesetMatrix = (tileset as any).modelMatrix ?? Matrix4.IDENTITY
 
-  traverseTiles(rootTile, (tile) => {
-    if (!tileIntersectsBounds(tile, bounds)) return
-
+  const loadTile = (tile: TileLike): void => {
     const contentUrl = getTileContentUrl(tile)
     if (!contentUrl) return
-
     const tileLocalMatrix = tile.computedTransform ?? Matrix4.IDENTITY
     const tileMatrix = Matrix4.multiply(tilesetMatrix, tileLocalMatrix, new Matrix4())
-
     batch.pending.push(
       (async () => {
         try {
@@ -632,8 +619,30 @@ async function collectTilesetTiles(
         }
       })(),
     )
-  })
+  }
 
+  // REPLACE: childrenの内容が使えるなら親タイルの内容は読み込まない（重複メッシュ防止）。
+  const visitTile = (tile: TileLike): boolean => {
+    if (!tileIntersectsBounds(tile, bounds)) return false
+    const children = tile.children ?? []
+    const refine = tile._header?.refine ?? 'REPLACE'
+    const hasContent = getTileContentUrl(tile) !== undefined
+    let childLoaded = false
+    if (refine !== 'ADD') {
+      for (const child of children) {
+        if (visitTile(child)) childLoaded = true
+      }
+      if (childLoaded) return true
+    }
+    if (hasContent) loadTile(tile)
+    if (refine === 'ADD') {
+      for (const child of children) {
+        if (visitTile(child)) childLoaded = true
+      }
+    }
+    return childLoaded || hasContent
+  }
+  visitTile(rootTile)
   return batch
 }
 

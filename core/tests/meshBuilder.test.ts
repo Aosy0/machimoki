@@ -252,6 +252,63 @@ describe('meshBuilder', () => {
     expect(meshes[0].indices).toEqual(new Uint32Array([0, 1, 2]));
   });
 
+  it('buildBuildingMeshes loads only child REPLACE content when a child intersects bounds', async () => {
+    const glb = await createTestGlb();
+    const b3dm = wrapGlbInB3dm(glb);
+    fetchSpy.mockImplementation(async () => new Response(b3dm.slice(), { status: 200 }));
+
+    const { Cesium3DTileset } = await import('cesium');
+    (Cesium3DTileset.fromUrl as unknown as MockInstance).mockResolvedValue({
+      root: {
+        _header: { refine: 'REPLACE' },
+        _contentUri: 'https://example.com/parent.b3dm',
+        computedTransform: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+        children: [
+          {
+            _header: { boundingVolume: { region: [139.69, 35.69, 139.7, 35.7] }, refine: 'REPLACE' },
+            _contentUri: 'https://example.com/child.b3dm',
+            computedTransform: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+            children: [],
+          },
+        ],
+      },
+    });
+
+    const meshes = await buildBuildingMeshes(bounds, 'lod1');
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/child.b3dm');
+    expect(meshes.length).toBe(1);
+  });
+
+  it('buildBuildingMeshes falls back to parent content when no child intersects bounds', async () => {
+    const glb = await createTestGlb();
+    const b3dm = wrapGlbInB3dm(glb);
+    fetchSpy.mockImplementation(async () => new Response(b3dm.slice(), { status: 200 }));
+
+    const { Cesium3DTileset } = await import('cesium');
+    (Cesium3DTileset.fromUrl as unknown as MockInstance).mockResolvedValue({
+      root: {
+        _header: { refine: 'REPLACE' },
+        _contentUri: 'https://example.com/parent.b3dm',
+        computedTransform: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+        children: [
+          {
+            _header: { boundingVolume: { region: [0, 0, 1, 1] }, refine: 'REPLACE' },
+            _contentUri: 'https://example.com/child.b3dm',
+            computedTransform: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+            children: [],
+          },
+        ],
+      },
+    });
+
+    const meshes = await buildBuildingMeshes(bounds, 'lod1');
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/parent.b3dm');
+    expect(meshes.length).toBe(1);
+  });
   it('buildBuildingMeshes skips tiles outside bounds', async () => {
     const glb = await createTestGlb();
     const b3dm = wrapGlbInB3dm(glb);
