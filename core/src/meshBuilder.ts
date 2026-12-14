@@ -1,5 +1,5 @@
 /**
- * PLATEAU 3D Tiles (b3dm) → raw mesh.
+ * PLATEAU 3D Tiles (b3dm / glb) → raw mesh.
  */
 
 import { Cartesian3, Cesium3DTileset, Math as CesiumMath, Matrix4, Transforms } from 'cesium'
@@ -245,6 +245,16 @@ export function extractGltfFromB3dm(arrayBuffer: ArrayBuffer): ArrayBuffer | nul
   return arrayBuffer.slice(header.glbByteOffset)
 }
 
+const GLB_MAGIC = 0x46546c67
+
+/**
+ * 3D Tiles 1.1 の glTF content は b3dm に包まれない素の GLB
+ * （2025年度 PLATEAU の no_texture タイルなど）。
+ */
+export function isGlbContent(arrayBuffer: ArrayBuffer): boolean {
+  return arrayBuffer.byteLength >= 4 && new DataView(arrayBuffer).getUint32(0, true) === GLB_MAGIC
+}
+
 /**
  * Parse the b3dm batch table JSON.
  */
@@ -409,29 +419,16 @@ function readFloat32Array(accessor: Accessor): Float32Array {
   return new Float32Array(array)
 }
 
-function matrix4FromMat4(elements: readonly number[]): Matrix4 {
-  // glTF Transform mat4 and Cesium Matrix4 are both column-major.
-  return new Matrix4(
-    elements[0],
-    elements[1],
-    elements[2],
-    elements[3],
-    elements[4],
-    elements[5],
-    elements[6],
-    elements[7],
-    elements[8],
-    elements[9],
-    elements[10],
-    elements[11],
-    elements[12],
-    elements[13],
-    elements[14],
-    elements[15],
-  )
+export function matrix4FromMat4(elements: readonly number[]): Matrix4 {
+  // glTF Transform の mat4 は列優先。Cesium のコンストラクタは
+  // column0Row0, column1Row0, ... の順で、素の配列を渡すと転置される。
+  return Matrix4.fromColumnMajorArray(Array.from(elements))
 }
 
-const GLTF_TO_ECEF_ROTATION = new Matrix4(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
+// Y-up（glTF）→ Z-up（ECEF）。X軸 +90°（y→z, z→-y）。
+const GLTF_TO_ECEF_ROTATION = Matrix4.fromColumnMajorArray([
+  1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1,
+])
 
 function transformPosition(
   x: number,
@@ -613,10 +610,13 @@ async function collectTilesetTiles(
             return
           }
           const arrayBuffer = await response.arrayBuffer()
-          const excludedBatchIds = resolveExcludedBatchIdsForB3dm(arrayBuffer, excludedGmlIds)
-          const glbBuffer = extractGltfFromB3dm(arrayBuffer)
+          const isGlb = isGlbContent(arrayBuffer)
+          const excludedBatchIds = isGlb
+            ? undefined
+            : resolveExcludedBatchIdsForB3dm(arrayBuffer, excludedGmlIds)
+          const glbBuffer = isGlb ? arrayBuffer : extractGltfFromB3dm(arrayBuffer)
           if (!glbBuffer) {
-            console.warn(`[meshBuilder] Could not extract GLB from b3dm: ${contentUrl}`)
+            console.warn(`[meshBuilder] Could not extract GLB from tile: ${contentUrl}`)
             return
           }
           const meshes = await parseGlbToRawMeshes(

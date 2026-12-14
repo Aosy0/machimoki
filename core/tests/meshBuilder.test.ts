@@ -3,6 +3,7 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import {
   buildBuildingMeshes,
   extractGltfFromB3dm,
+  isGlbContent,
   parseB3dmBatchTable,
   getGmlidArray,
   resolveExcludedBatchIds,
@@ -23,6 +24,11 @@ vi.mock('cesium', () => {
 
   class Matrix4 {
     constructor(public elements: number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) {}
+    static fromColumnMajorArray(elements: number[]): Matrix4 {
+      const m = new Matrix4()
+      m.elements = [...elements]
+      return m
+    }
     static inverse(matrix: Matrix4, result: Matrix4): Matrix4 {
       result.elements = [...matrix.elements];
       return result;
@@ -183,6 +189,36 @@ describe('meshBuilder', () => {
     const buffer = new ArrayBuffer(32);
     const extracted = extractGltfFromB3dm(buffer);
     expect(extracted).toBeNull();
+  });
+
+  it('isGlbContent detects plain GLB tile content', async () => {
+    const glb = await createTestGlb();
+    expect(isGlbContent(glb.slice().buffer)).toBe(true);
+  });
+
+  it('isGlbContent rejects b3dm content', async () => {
+    const glb = await createTestGlb();
+    expect(isGlbContent(wrapGlbInB3dm(glb))).toBe(false);
+  });
+
+  it('buildBuildingMeshes loads plain GLB tile content', async () => {
+    const glb = await createTestGlb();
+    fetchSpy.mockResolvedValue(new Response(glb, { status: 200 }));
+
+    const { Cesium3DTileset } = await import('cesium');
+    (Cesium3DTileset.fromUrl as unknown as MockInstance).mockResolvedValue({
+      root: {
+        _contentUri: 'https://example.com/buildings.glb',
+        computedTransform: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+        children: [],
+      },
+    });
+
+    const meshes = await buildBuildingMeshes(bounds, 'lod1');
+
+    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/buildings.glb');
+    expect(meshes.length).toBe(1);
+    expect(meshes[0].indices).toEqual(new Uint32Array([0, 1, 2]));
   });
 
   it('buildBuildingMeshes resolves catalog and loads tileset', async () => {

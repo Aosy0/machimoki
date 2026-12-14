@@ -40,6 +40,9 @@ vi.mock('cesium', () => {
       }
       return result;
     }
+    static fromColumnMajorArray(elements: readonly number[]): Matrix4 {
+      return new Matrix4(Array.from(elements));
+    }
     static IDENTITY = new Matrix4();
   }
 

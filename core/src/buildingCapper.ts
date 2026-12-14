@@ -191,6 +191,10 @@ export function splitConnectedComponents(mesh: RawMesh): RawMesh[] {
       }
 
       for (const n of neighbors) {
+        // A triangle can be reached twice in one step on non-manifold edges
+        // (coincident faces, edges used by 3+ triangles). Check again here,
+        // otherwise it is queued and emitted more than once.
+        if (visited[n]) continue
         visited[n] = 1
         triQueue.push(n)
       }

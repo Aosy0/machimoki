@@ -64,4 +64,27 @@ describe('WASM mesh preprocess', () => {
       expectSame(wasm[i].indices, js[i].indices)
     }
   })
+
+  it('emits each triangle once when coincident faces share all edges', async () => {
+    process.env.MACHIMOKI_PREPROCESS = 'rust'
+    const rust = await getRustPreprocess()
+    expect(rust).not.toBeNull()
+
+    // The two faces share every edge, so a naive BFS queues the neighbour
+    // three times in one step and emits duplicate triangles.
+    const mesh: RawMesh = {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]),
+      indices: new Uint32Array([0, 1, 2, 1, 3, 2, 0, 1, 3, 3, 0, 1]),
+    }
+    const js = splitConnectedComponents(weldVertices(mesh))
+    const wasm = rust!.weldAndSplit(mesh)
+    const countTriangles = (parts: RawMesh[]) =>
+      parts.reduce((total, part) => total + part.indices.length / 3, 0)
+
+    expect(js).toHaveLength(1)
+    expect(wasm).toHaveLength(1)
+    expect(countTriangles(js)).toBe(4)
+    expect(countTriangles(wasm)).toBe(4)
+    expectSame(wasm[0].indices, js[0].indices)
+  })
 })

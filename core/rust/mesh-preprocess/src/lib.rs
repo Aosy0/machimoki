@@ -142,9 +142,10 @@ fn split_impl(positions: &[f32], indices: &[u32]) -> Vec<Mesh> {
             let i0 = indices[tri as usize * 3];
             let i1 = indices[tri as usize * 3 + 1];
             let i2 = indices[tri as usize * 3 + 2];
-            // Collect first, then mark and push, to match the JS traversal
-            // exactly. On non-manifold edges the same neighbour can be queued
-            // more than once, which affects component triangle order.
+            // Collect first, then mark and push to match the JS traversal.
+            // On non-manifold edges the same neighbour can appear twice in
+            // one step; re-check visited before enqueueing so a triangle is
+            // never emitted more than once.
             let mut neighbors: Vec<u32> = Vec::new();
             for &(a, b) in &[(i0, i1), (i1, i2), (i2, i0)] {
                 if let Some(list) = edge_to_triangles.get(&edge_key(a, b)) {
@@ -156,6 +157,9 @@ fn split_impl(positions: &[f32], indices: &[u32]) -> Vec<Mesh> {
                 }
             }
             for neighbor in neighbors {
+                if visited[neighbor as usize] != 0 {
+                    continue;
+                }
                 visited[neighbor as usize] = 1;
                 stack.push(neighbor);
             }
@@ -261,6 +265,20 @@ mod tests {
         assert_eq!(components.len(), 2);
         assert_eq!(components[0].indices, vec![0, 1, 2]);
         assert_eq!(components[1].indices, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn split_emits_each_triangle_once() {
+        // Coincident faces with opposite winding share all three edges, so
+        // the same neighbour is reachable more than once in one BFS step.
+        let positions = [
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0,
+        ];
+        let indices = [0, 1, 2, 1, 3, 2, 0, 1, 3, 3, 0, 1];
+        let components = split_impl(&positions, &indices);
+        let triangles: usize = components.iter().map(|c| c.indices.len() / 3).sum();
+        assert_eq!(components.len(), 1);
+        assert_eq!(triangles, 4);
     }
 
     #[test]
