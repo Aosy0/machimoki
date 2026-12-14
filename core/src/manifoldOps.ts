@@ -63,11 +63,62 @@ function rawToMeshOptions(mesh: RawMesh) {
 }
 
 /**
+ * 向きを保ったまま重複三角形を落とす上限。これを超えるメッシュは最終出力
+ * （ブール演算後）とみなし、重複除去の走査コストを避ける。
+ */
+const MAX_TRIANGLES_FOR_DEDUPE = 200_000
+
+/** 巡回順が同じ三角形を同一視するキー（逆向きの面は別物として残す）。 */
+function cyclicTriangleKey(a: number, b: number, c: number): string {
+  const ab = a + ',' + b + ',' + c
+  const bc = b + ',' + c + ',' + a
+  const ca = c + ',' + a + ',' + b
+  return ab < bc ? (ab < ca ? ab : ca) : bc < ca ? bc : ca
+}
+
+/**
+ * 同じ向きの重複三角形を1枚に減らす。
+ *
+ * 2025年度の PLATEAU LOD4 GLB は同一三角形を2枚ずつ含む。溶接すると
+ * 同じインデックスの三角形が残り、Manifold の出力にも重複が残る。逆向きの
+ * ペア（両面シート）は必要な位相なので、巡回順を保つキーで判定する。
+ * 重複が無ければ null。
+ */
+function dedupeOrientedTriangles(indices: Uint32Array): Uint32Array | null {
+  if (indices.length / 3 > MAX_TRIANGLES_FOR_DEDUPE) return null
+  const seen = new Set<string>()
+  let deduped: number[] | null = null
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i]
+    const b = indices[i + 1]
+    const c = indices[i + 2]
+    const key = cyclicTriangleKey(a, b, c)
+    if (seen.has(key)) {
+      if (!deduped) deduped = Array.from(indices.subarray(0, i))
+      continue
+    }
+    seen.add(key)
+    if (deduped) deduped.push(a, b, c)
+  }
+  return deduped ? new Uint32Array(deduped) : null
+}
+
+/**
  * Create a Manifold from a RawMesh.
  */
 export async function createManifoldFromMesh(mesh: RawMesh): Promise<Manifold> {
   const wasm = await getWasm()
   const { Manifold: ManifoldCtor, Mesh } = wasm
+  const dedupedIndices = dedupeOrientedTriangles(mesh.indices)
+  if (dedupedIndices) {
+    try {
+      const dedupedMesh = new Mesh({ ...rawToMeshOptions(mesh), triVerts: dedupedIndices })
+      dedupedMesh.merge()
+      return new ManifoldCtor(dedupedMesh)
+    } catch {
+      // 重複を残さないと閉じないタイルは、そのままのメッシュで作り直す。
+    }
+  }
   const meshObj = new Mesh(rawToMeshOptions(mesh))
   // Merge coincident vertices so that STL-style unshared vertex data can
   // reconstruct a manifold solid.

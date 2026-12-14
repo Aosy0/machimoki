@@ -35,6 +35,24 @@ describe('manifoldOps', () => {
     }
   });
 
+  it('drops orientation-preserving duplicate triangles before building', async () => {
+    const cube = createCubeMesh()
+    // 2025年度 LOD4 GLB と同じく、同じ向きの面を1枚余分に持たせる。
+    const indices = new Uint32Array(cube.indices.length + 3)
+    indices.set(cube.indices)
+    indices.set(cube.indices.subarray(0, 3), cube.indices.length)
+
+    const manifold = await createManifoldFromMesh({ positions: cube.positions, indices })
+
+    try {
+      expect(manifold.status()).toBe('NoError')
+      expect(manifold.numTri()).toBe(12)
+      expect(manifold.volume()).toBeCloseTo(1, 6)
+    } finally {
+      manifold.delete()
+      cleanupManifoldImports()
+    }
+  })
   it('unions two translated cubes', async () => {
     const cubeA = createCubeMesh();
     const cubeB = createCubeMesh();
