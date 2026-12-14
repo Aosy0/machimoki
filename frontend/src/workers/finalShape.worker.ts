@@ -42,12 +42,17 @@ export type FinalShapeWorkerResponse =
   | {
       type: 'done'
       requestId: number
+      /** エクスポート・保存用の元メッシュ（プレビュー用の間引きをしない） */
       mesh: RawMesh
+      /** 表示用: 同座標・同向きの重複三角形を間引いたメッシュ */
+      previewMesh: RawMesh
       warnings: string[]
       /** 分割エクスポート用のスケール済み地形スラブ（地形なしは null） */
       terrainMesh: RawMesh | null
       /** 分割時の 2 パーツ（分割時のみ。プレビューの左右表示用） */
       split?: { frame: RawMesh; buildings: RawMesh }
+      /** 表示用の分割パーツ（元の split を間引いたもの） */
+      previewSplit?: { frame: RawMesh; buildings: RawMesh }
       timings?: Record<string, number>
     }
   | { type: 'error'; requestId: number; message: string }
@@ -112,6 +117,7 @@ self.onmessage = async (e: MessageEvent<FinalShapeWorkerRequest>) => {
       },
     )
     // 最終形状は同じ座標の面が重なって z-fighting するため、プレビューだけ間引く。
+    // 元メッシュはエクスポート・保存用にそのまま返す（間引くと水密性が壊れる）。
     const previewMesh = dedupeCoincidentTriangles(result.mesh)
     const previewSplit = result.split
       ? {
@@ -122,10 +128,12 @@ self.onmessage = async (e: MessageEvent<FinalShapeWorkerRequest>) => {
     post({
       type: 'done',
       requestId,
-      mesh: previewMesh,
+      mesh: result.mesh,
+      previewMesh,
       warnings: result.warnings,
       terrainMesh: result.terrainMesh,
-      split: previewSplit,
+      split: result.split,
+      previewSplit,
       timings: { ...result.timings, terrainSlab: terrainSlabMs },
     })
   } catch (err) {

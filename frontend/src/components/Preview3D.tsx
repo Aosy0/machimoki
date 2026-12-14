@@ -143,6 +143,7 @@ import {
 } from '../lib/engravingEditor'
 import {
   type CachedFinalShapeMesh,
+  type CachedMeshPart,
   type CachedSplitMesh,
   loadFinalShapeCache,
   saveFinalShapeCache,
@@ -4290,6 +4291,47 @@ export default function Preview3D({
     if (split.frame.positions.length === 0 || split.buildings.positions.length === 0) return null
     return split
   }
+  // 表示用メッシュ。キャッシュには元の indices を残し、previewIndices だけ差し替える。
+  const previewMeshOf = (
+    part: CachedMeshPart,
+  ): import('@machimoki/core').RawMesh => ({
+    positions: part.positions,
+    indices: part.previewIndices ?? part.indices,
+    shellDirs: part.shellDirs,
+  })
+  const previewSplitOf = (
+    split: CachedSplitMesh | null,
+  ): {
+    frame: import('@machimoki/core').RawMesh
+    buildings: import('@machimoki/core').RawMesh
+  } | null =>
+    split
+      ? { frame: previewMeshOf(split.frame), buildings: previewMeshOf(split.buildings) }
+      : null
+  const withPreviewIndices = (
+    part: CachedMeshPart,
+    preview: import('@machimoki/core').RawMesh | null | undefined,
+  ): CachedMeshPart =>
+    preview && preview.indices !== part.indices
+      ? { ...part, previewIndices: preview.indices }
+      : part
+  const cacheSplitOf = (
+    split: CachedSplitMesh | null,
+    preview:
+      | {
+          frame: import('@machimoki/core').RawMesh
+          buildings: import('@machimoki/core').RawMesh
+        }
+      | null
+      | undefined,
+  ): CachedSplitMesh | null => {
+    if (!split) return null
+    if (!preview) return split
+    return {
+      frame: withPreviewIndices(split.frame, preview.frame),
+      buildings: withPreviewIndices(split.buildings, preview.buildings),
+    }
+  }
   // splitAtGround がONなのに split が無い entry はキャッシュミス扱いにする（Workerで再生成）。
   // OFFなら split は無視する。
   const resolveDisplayCache = (
@@ -4978,10 +5020,10 @@ export default function Preview3D({
         // 色だけ変えた場合もキャッシュヒットで即時反映される。
         finalShapeBuiltGeometryKeyRef.current = geometryKey
         const finalized = await finalizeFinalShapeMesh(
-          displayCached,
+          previewMeshOf(displayCached),
           displayCached.warnings,
           requestId,
-          splitOf(displayCached),
+          previewSplitOf(splitOf(displayCached)),
           builtThickness,
           builtShell,
         )
@@ -5043,26 +5085,30 @@ export default function Preview3D({
         },
         terrainHeightScaleRef.current,
       )
-      const { mesh, warnings, terrainMesh } = built
+      const { mesh, previewMesh, warnings, terrainMesh } = built
       const builtSplit = splitOf(built)
+      const previewSplit = built.previewSplit ?? previewSplitOf(builtSplit)
+      const cacheSplit = cacheSplitOf(builtSplit, previewSplit)
       if (requestId !== finalShapeRequestIdRef.current) return
       finalShapeBuiltGeometryKeyRef.current = geometryKey
       // 成功時は永続キャッシュへ保存する（fire-and-forget）。
+      // 保存するのはエクスポート用の元メッシュで、表示用の間引きは previewIndices だけ。
       void saveFinalShapeCache({
         key: geometryKey,
         positions: mesh.positions,
         indices: mesh.indices,
+        previewIndices: previewMesh.indices === mesh.indices ? undefined : previewMesh.indices,
         shellDirs: mesh.shellDirs,
         warnings,
         terrainMesh,
         // 合体と split を両方保存する（エクスポートは合体メッシュを使う）。
-        split: builtSplit,
+        split: cacheSplit,
       })
       await finalizeFinalShapeMesh(
-        mesh,
+        previewMesh,
         warnings,
         requestId,
-        builtSplit,
+        previewSplit,
         options.terrainThickness,
         options.shellThickness,
       )
@@ -5148,8 +5194,10 @@ export default function Preview3D({
         undefined,
         terrainHeightScaleRef.current,
       )
-      const { mesh, warnings, terrainMesh } = built
+      const { mesh, previewMesh, warnings, terrainMesh } = built
       const builtSplit = splitOf(built)
+      const previewSplit = built.previewSplit ?? previewSplitOf(builtSplit)
+      const cacheSplit = cacheSplitOf(builtSplit, previewSplit)
       // 生成中にパラメータが変わっていたら、古いキーでキャッシュを上書きしない。
       if (currentFinalShapeKeyRef.current !== geometryKey) return
       prefetchedFinalShapeRef.current = {
@@ -5157,19 +5205,21 @@ export default function Preview3D({
         mesh: {
           positions: mesh.positions,
           indices: mesh.indices,
+          previewIndices: previewMesh.indices === mesh.indices ? undefined : previewMesh.indices,
           warnings,
           terrainMesh,
-          split: builtSplit,
+          split: cacheSplit,
         },
       }
       void saveFinalShapeCache({
         key: geometryKey,
         positions: mesh.positions,
         indices: mesh.indices,
+        previewIndices: previewMesh.indices === mesh.indices ? undefined : previewMesh.indices,
         shellDirs: mesh.shellDirs,
         warnings,
         terrainMesh,
-        split: builtSplit,
+        split: cacheSplit,
       })
     } catch {
       // 先読み失敗は無視する（断面ONで再試行）。

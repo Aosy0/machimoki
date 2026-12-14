@@ -7,13 +7,15 @@
  */
 
 /** キャッシュ形式。互換性が変わるたびに上げて、古いエントリを捨てる。 */
-const CACHE_FORMAT = 2
+const CACHE_FORMAT = 3
 
 export interface FinalShapeCacheEntry {
   format: number
   key: string
   positions: Float32Array
   indices: Uint32Array
+  /** 表示用: 同座標・同向きの重複三角形を間引いたインデックス（positions は共通） */
+  previewIndices?: Uint32Array
   /** 空洞面の移動方向（底面開口時のみ）。プレビューのシェル厚み変形用。 */
   shellDirs?: Float32Array
   warnings: string[]
@@ -27,6 +29,8 @@ export interface FinalShapeCacheEntry {
 export interface CachedMeshPart {
   positions: Float32Array
   indices: Uint32Array
+  /** 表示用: 同座標・同向きの重複三角形を間引いたインデックス（positions は共通） */
+  previewIndices?: Uint32Array
   shellDirs?: Float32Array
 }
 
@@ -39,6 +43,8 @@ export interface CachedSplitMesh {
 export interface CachedFinalShapeMesh {
   positions: Float32Array
   indices: Uint32Array
+  /** 表示用: 同座標・同向きの重複三角形を間引いたインデックス（positions は共通） */
+  previewIndices?: Uint32Array
   shellDirs?: Float32Array
   warnings: string[]
   /** 分割エクスポート用のスケール済み地形スラブ（地形なしは null） */
@@ -83,11 +89,17 @@ function closeDb(db: IDBDatabase): void {
 /** メッシュ部分（positions/indices/shellDirs）の形式を検証する。 */
 function asValidPart(value: unknown): CachedMeshPart | null {
   if (value == null || typeof value !== 'object') return null
-  const part = value as { positions?: unknown; indices?: unknown; shellDirs?: unknown }
+  const part = value as {
+    positions?: unknown
+    indices?: unknown
+    previewIndices?: unknown
+    shellDirs?: unknown
+  }
   if (!(part.positions instanceof Float32Array) || !(part.indices instanceof Uint32Array)) {
     return null
   }
   const valid: CachedMeshPart = { positions: part.positions, indices: part.indices }
+  if (part.previewIndices instanceof Uint32Array) valid.previewIndices = part.previewIndices
   if (part.shellDirs instanceof Float32Array) valid.shellDirs = part.shellDirs
   return valid
 }
@@ -112,6 +124,8 @@ function asValidEntry(value: unknown, key: string): CachedFinalShapeMesh | null 
   return {
     positions: entry.positions,
     indices: entry.indices,
+    previewIndices:
+      entry.previewIndices instanceof Uint32Array ? entry.previewIndices : undefined,
     shellDirs: entry.shellDirs instanceof Float32Array ? entry.shellDirs : undefined,
     warnings: Array.isArray(entry.warnings)
       ? entry.warnings.filter((w) => typeof w === 'string')
@@ -196,13 +210,17 @@ export async function saveFinalShapeCache(
       ? entry.terrainMesh.positions.byteLength + entry.terrainMesh.indices.byteLength
       : 0
     const partBytes = (part: CachedMeshPart): number =>
-      part.positions.byteLength + part.indices.byteLength + (part.shellDirs?.byteLength ?? 0)
+      part.positions.byteLength +
+      part.indices.byteLength +
+      (part.previewIndices?.byteLength ?? 0) +
+      (part.shellDirs?.byteLength ?? 0)
     const splitBytes = entry.split
       ? partBytes(entry.split.frame) + partBytes(entry.split.buildings)
       : 0
     if (
       entry.positions.byteLength +
         entry.indices.byteLength +
+        (entry.previewIndices?.byteLength ?? 0) +
         (entry.shellDirs?.byteLength ?? 0) +
         terrainBytes +
         splitBytes >

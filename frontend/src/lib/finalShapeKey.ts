@@ -6,7 +6,7 @@ import type { Lod } from './catalogApi'
  * 完成メッシュキャッシュのバージョン。形状生成ロジックが変わったら上げる。
  * バージョンが違うキーは一致しないため、古いキャッシュを誤って使わない。
  */
-export const FINAL_SHAPE_CACHE_VERSION = 13
+export const FINAL_SHAPE_CACHE_VERSION = 14
 
 /** 完成メッシュのジオメトリに影響するパラメータのみ（色は含めない）。 */
 export interface FinalShapeGeometryParams {

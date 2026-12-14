@@ -5,12 +5,17 @@ import type {
 } from '../workers/finalShape.worker.ts'
 
 export interface FinalShapeResult {
+  /** エクスポート・保存用の元メッシュ（プレビュー用の間引きをしない） */
   mesh: RawMesh
+  /** 表示用: 同座標・同向きの重複三角形を間引いたメッシュ */
+  previewMesh: RawMesh
   warnings: string[]
   /** 分割エクスポート用のスケール済み地形スラブ（地形なしは null） */
   terrainMesh: RawMesh | null
   /** 分割時の 2 パーツ（分割時のみ。プレビューの左右表示用） */
   split?: { frame: RawMesh; buildings: RawMesh }
+  /** 表示用の分割パーツ（元の split を間引いたもの） */
+  previewSplit?: { frame: RawMesh; buildings: RawMesh }
 }
 
 /**
@@ -71,9 +76,11 @@ function handleMessage(event: MessageEvent<FinalShapeWorkerResponse>): void {
     if (msg.timings) console.debug('[finalShape] timings', msg.timings)
     pending.resolve({
       mesh: msg.mesh,
+      previewMesh: msg.previewMesh,
       warnings: msg.warnings,
       terrainMesh: msg.terrainMesh ?? null,
       split: msg.split,
+      previewSplit: msg.previewSplit,
     })
     return
   }

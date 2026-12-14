@@ -37,9 +37,9 @@ describe('finalShapeGeometryKey', () => {
     expect(JSON.parse(two).terrainHeightScale).toBe(2)
   })
 
-  it('キーのバージョンは 13', () => {
-    expect(FINAL_SHAPE_CACHE_VERSION).toBe(13)
-    expect(JSON.parse(finalShapeGeometryKey(base)).v).toBe(13)
+  it('キーのバージョンは 14', () => {
+    expect(FINAL_SHAPE_CACHE_VERSION).toBe(14)
+    expect(JSON.parse(finalShapeGeometryKey(base)).v).toBe(14)
   })
 
   it('色はキーに含めない', () => {

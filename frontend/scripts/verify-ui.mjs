@@ -29,6 +29,7 @@ Options:
   --export                        preview 後にエクスポートを実行
   --export-out <path>             エクスポート先 (既定: .screenshots/export-<timestamp>)
   --split                         分割印刷パラメータ（openBottom + splitAtGround）で確認
+  --lod <lod1|lod2|lod3|lod4>      建物LOD（preview）
   --layers <brid,tran>            橋梁・道路の重ね表示をONにして確認 (preview)
   --engrave                       刻印パラメータで確認（パネル・面プレビュー・エクスポートのメタデータ）
   --fail-on-console               console.error を失敗扱いにする
@@ -97,6 +98,7 @@ async function main() {
         split: { type: 'boolean', default: false },
         engrave: { type: 'boolean', default: false },
         layers: { type: 'string' },
+        lod: { type: 'string' },
         'export-out': { type: 'string' },
         'fail-on-console': { type: 'boolean', default: false },
         'base-url': { type: 'string', default: 'http://localhost:5173' },
@@ -118,6 +120,11 @@ async function main() {
 
   if (values.network !== undefined && values.network !== 'slow4g') {
     process.stderr.write(`不明な --network: ${values.network}（slow4g のみ対応）\n`)
+    process.exitCode = 1
+    return
+  }
+  if (values.lod !== undefined && !['lod1', 'lod2', 'lod3', 'lod4'].includes(values.lod)) {
+    process.stderr.write('不明な --lod: ' + values.lod + '（lod1〜lod4）\n')
     process.exitCode = 1
     return
   }
@@ -155,6 +162,7 @@ async function main() {
     url: baseUrl,
     device: deviceName,
     network: values.network ?? 'none',
+    lod: values.lod ?? null,
     viewport: `${effectiveViewport.width}x${effectiveViewport.height}`,
     previewProfile: null,
     selection: null,
@@ -379,6 +387,39 @@ async function main() {
       await applyBounds()
       await page.getByRole('tab', { name: '3Dプレビュー' }).click()
       await page.waitForSelector('[data-testid="preview-canvas"]', { state: 'visible', timeout })
+      if (values.lod) {
+        // モバイル幅では設定がボトムシート内にあるため、先に開く。
+        const openSettings = page.locator('[data-testid="open-settings"]')
+        if (await openSettings.isVisible().catch(() => false)) {
+          await openSettings.click()
+        }
+        const lodSelect = page.locator('select[id$="-lod"]').first()
+        await lodSelect.waitFor({ state: 'visible', timeout })
+        await page.waitForFunction(
+          ({ value }) => {
+            const select = document.querySelector('select[id$="-lod"]')
+            const option = select && select.querySelector('option[value="' + value + '"]')
+            return option instanceof HTMLOptionElement && !option.disabled
+          },
+          { value: values.lod },
+          { timeout, polling: 250 },
+        )
+        const previousLod = await lodSelect.inputValue()
+        if (previousLod !== values.lod) {
+          await lodSelect.selectOption(values.lod)
+          // LOD切替でパイプラインが再走するまで待つ。
+          await page
+            .waitForFunction(
+              () => {
+                const phase = window.__pipelineState?.phase
+                return phase !== 'complete' && phase !== 'error'
+              },
+              null,
+              { timeout: 30000, polling: 100 },
+            )
+            .catch(() => {})
+        }
+      }
       try {
         // App が公開している pipelineState を正とする。オーバーレイの一瞬の消滅では完了扱いにしない。
         await page.waitForFunction(
