@@ -2,6 +2,7 @@ import { setWasmUrl } from 'manifold-3d/lib/wasm.js'
 import wasmUrl from 'manifold-3d/manifold.wasm?url'
 import engravingFontUrl from '../../../core/assets/MPLUS1p-Bold.ttf?url'
 import { buildPrintableGeometryFromMeshes } from '../../../core/src/pipelineUtils.ts'
+import { dedupeCoincidentTriangles } from '../../../core/src/previewDedupe.ts'
 import { setEngravingFontProvider } from '../../../core/src/engraving/fontProvider.ts'
 import {
   buildTerrainSlabFromSample,
@@ -37,7 +38,7 @@ export type FinalShapeWorkerRequest = {
 }
 
 export type FinalShapeWorkerResponse =
-  | { type: 'progress'; requestId: number; message: string }
+  | { type: 'progress'; requestId: number; progress: number; message: string }
   | {
       type: 'done'
       requestId: number
@@ -80,7 +81,7 @@ self.onmessage = async (e: MessageEvent<FinalShapeWorkerRequest>) => {
     if (storedTerrainKey !== terrainKey) {
       throw new Error('最終形状の地形データセットが設定されていません')
     }
-    post({ type: 'progress', requestId, message: 'WASM初期化中...' })
+    post({ type: 'progress', requestId, progress: 55, message: '最終形状: WASM初期化中…' })
     // 高さグリッドは保持済みのため、厚み・flattenBottom の変更ではスラブ構築のみ行う。
     let terrainMesh: RawMesh | null = null
     let terrainSlabMs = 0
@@ -105,14 +106,26 @@ self.onmessage = async (e: MessageEvent<FinalShapeWorkerRequest>) => {
       terrainMesh,
       bounds,
       options,
+      (progress, message) => {
+        // 最終形状の表示は 55% から始まるため、生成進捗を 55–99% に写像する。
+        post({ type: 'progress', requestId, progress: 55 + progress * 0.44, message })
+      },
     )
+    // 最終形状は同じ座標の面が重なって z-fighting するため、プレビューだけ間引く。
+    const previewMesh = dedupeCoincidentTriangles(result.mesh)
+    const previewSplit = result.split
+      ? {
+          frame: dedupeCoincidentTriangles(result.split.frame),
+          buildings: dedupeCoincidentTriangles(result.split.buildings),
+        }
+      : undefined
     post({
       type: 'done',
       requestId,
-      mesh: result.mesh,
+      mesh: previewMesh,
       warnings: result.warnings,
       terrainMesh: result.terrainMesh,
-      split: result.split,
+      split: previewSplit,
       timings: { ...result.timings, terrainSlab: terrainSlabMs },
     })
   } catch (err) {

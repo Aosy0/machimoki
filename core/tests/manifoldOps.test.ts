@@ -53,6 +53,43 @@ describe('manifoldOps', () => {
       cleanupManifoldImports()
     }
   })
+
+  it('drops duplicate triangles that use separate duplicate vertices', async () => {
+    const cube = createCubeMesh()
+    // 頂点を三角形ごとに複製した非インデックス形式（LOD4 GLB と同じ形）。
+    // 同じ面を1枚余分に持たせても、溶接後の重複除去で落ちること。
+    const positions: number[] = []
+    const indices: number[] = []
+    for (let i = 0; i < cube.indices.length; i += 3) {
+      const base = positions.length / 3
+      for (let j = 0; j < 3; j++) {
+        const vertex = cube.indices[i + j] * 3
+        positions.push(cube.positions[vertex], cube.positions[vertex + 1], cube.positions[vertex + 2])
+      }
+      indices.push(base, base + 1, base + 2)
+    }
+    const duplicateBase = positions.length / 3
+    positions.push(positions[0], positions[1], positions[2])
+    positions.push(positions[3], positions[4], positions[5])
+    positions.push(positions[6], positions[7], positions[8])
+    indices.push(duplicateBase, duplicateBase + 1, duplicateBase + 2)
+
+    const manifold = await createManifoldFromMesh({
+      positions: new Float32Array(positions),
+      indices: new Uint32Array(indices),
+    })
+
+    try {
+      expect(manifold.status()).toBe('NoError')
+      expect(manifold.numTri()).toBe(12)
+      expect(manifold.numVert()).toBe(8)
+      expect(manifold.volume()).toBeCloseTo(1, 6)
+    } finally {
+      manifold.delete()
+      cleanupManifoldImports()
+    }
+  })
+
   it('unions two translated cubes', async () => {
     const cubeA = createCubeMesh();
     const cubeB = createCubeMesh();

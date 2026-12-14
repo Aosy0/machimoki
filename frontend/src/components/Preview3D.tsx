@@ -5031,11 +5031,11 @@ export default function Preview3D({
         },
         bounds,
         options,
-        (message) => {
+        (progress, message) => {
           if (requestId !== finalShapeRequestIdRef.current) return
           onPipelineStateChange?.({
             phase: 'acquiring',
-            progress: 55,
+            progress,
             message,
             error: null,
             background: displayWasActive,

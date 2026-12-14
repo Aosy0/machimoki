@@ -27,7 +27,7 @@ export interface FinalShapeDataset {
 interface PendingBuild {
   resolve: (result: FinalShapeResult) => void
   reject: (error: Error) => void
-  onProgress?: (message: string) => void
+  onProgress?: (progress: number, message: string) => void
 }
 
 // Worker は使い捨てず保持し、WASM 初期化とデータセット保持を再利用する。
@@ -62,7 +62,7 @@ function handleMessage(event: MessageEvent<FinalShapeWorkerResponse>): void {
   const pending = pendingBuilds.get(msg.requestId)
   if (!pending) return
   if (msg.type === 'progress') {
-    pending.onProgress?.(msg.message)
+    pending.onProgress?.(msg.progress, msg.message)
     return
   }
   pendingBuilds.delete(msg.requestId)
@@ -109,7 +109,7 @@ export function buildFinalShapeInWorker(
   dataset: FinalShapeDataset,
   bounds: Bounds,
   options: ExportOptions,
-  onProgress?: (message: string) => void,
+  onProgress?: (progress: number, message: string) => void,
   terrainHeightScale?: number,
 ): Promise<FinalShapeResult> {
   return new Promise((resolve, reject) => {

@@ -69,7 +69,7 @@ function rawToMeshOptions(mesh: RawMesh) {
 const MAX_TRIANGLES_FOR_DEDUPE = 200_000
 
 /** 巡回順が同じ三角形を同一視するキー（逆向きの面は別物として残す）。 */
-function cyclicTriangleKey(a: number, b: number, c: number): string {
+export function cyclicTriangleKey(a: number, b: number, c: number): string {
   const ab = a + ',' + b + ',' + c
   const bc = b + ',' + c + ',' + a
   const ca = c + ',' + a + ',' + b
@@ -79,28 +79,71 @@ function cyclicTriangleKey(a: number, b: number, c: number): string {
 /**
  * 同じ向きの重複三角形を1枚に減らす。
  *
- * 2025年度の PLATEAU LOD4 GLB は同一三角形を2枚ずつ含む。溶接すると
- * 同じインデックスの三角形が残り、Manifold の出力にも重複が残る。逆向きの
- * ペア（両面シート）は必要な位相なので、巡回順を保つキーで判定する。
+ * 2025年度の PLATEAU LOD4 GLB は同一三角形を2枚ずつ含み、しかも各面が
+ * 別々の頂点を持つ。Mesh.merge() の統合対応表で重複頂点を同一視してから
+ * 走査しないと、インデックス比較では取り除けない。逆向きのペア
+ * （両面シート）は必要な位相なので、巡回順を保つキーで判定する。
  * 重複が無ければ null。
  */
-function dedupeOrientedTriangles(indices: Uint32Array): Uint32Array | null {
-  if (indices.length / 3 > MAX_TRIANGLES_FOR_DEDUPE) return null
-  const seen = new Set<string>()
-  let deduped: number[] | null = null
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i]
-    const b = indices[i + 1]
-    const c = indices[i + 2]
-    const key = cyclicTriangleKey(a, b, c)
-    if (seen.has(key)) {
-      if (!deduped) deduped = Array.from(indices.subarray(0, i))
-      continue
+function dedupeMergedMesh(mesh: {
+  vertProperties: Float32Array
+  triVerts: Uint32Array
+  mergeFromVert: Uint32Array
+  mergeToVert: Uint32Array
+}): { positions: Float32Array; indices: Uint32Array } | null {
+  if (mesh.triVerts.length / 3 > MAX_TRIANGLES_FOR_DEDUPE) return null
+  const vertexCount = mesh.vertProperties.length / 3
+  const parent = new Uint32Array(vertexCount)
+  for (let i = 0; i < vertexCount; i++) parent[i] = i
+  const find = (start: number): number => {
+    let root = start
+    while (parent[root] !== root) root = parent[root]
+    let index = start
+    while (parent[index] !== index) {
+      const next = parent[index]
+      parent[index] = root
+      index = next
     }
-    seen.add(key)
-    if (deduped) deduped.push(a, b, c)
+    return root
   }
-  return deduped ? new Uint32Array(deduped) : null
+  const mergeFrom = mesh.mergeFromVert ?? []
+  const mergeTo = mesh.mergeToVert ?? []
+  for (let i = 0; i < mergeFrom.length; i++) {
+    const a = find(mergeFrom[i])
+    const b = find(mergeTo[i])
+    if (a !== b) parent[b] = a
+  }
+  const remap = new Uint32Array(vertexCount)
+  const rootToVertex = new Map<number, number>()
+  const positions: number[] = []
+  for (let i = 0; i < vertexCount; i++) {
+    const root = find(i)
+    let mapped = rootToVertex.get(root)
+    if (mapped === undefined) {
+      mapped = positions.length / 3
+      rootToVertex.set(root, mapped)
+      const offset = root * 3
+      positions.push(
+        mesh.vertProperties[offset],
+        mesh.vertProperties[offset + 1],
+        mesh.vertProperties[offset + 2],
+      )
+    }
+    remap[i] = mapped
+  }
+  const seen = new Set<string>()
+  const indices: number[] = []
+  for (let i = 0; i < mesh.triVerts.length; i += 3) {
+    const a = remap[mesh.triVerts[i]]
+    const b = remap[mesh.triVerts[i + 1]]
+    const c = remap[mesh.triVerts[i + 2]]
+    const key = cyclicTriangleKey(a, b, c)
+    if (seen.has(key)) continue
+    seen.add(key)
+    indices.push(a, b, c)
+  }
+  if (indices.length === mesh.triVerts.length) return null
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) }
 }
 
 /**
@@ -109,20 +152,26 @@ function dedupeOrientedTriangles(indices: Uint32Array): Uint32Array | null {
 export async function createManifoldFromMesh(mesh: RawMesh): Promise<Manifold> {
   const wasm = await getWasm()
   const { Manifold: ManifoldCtor, Mesh } = wasm
-  const dedupedIndices = dedupeOrientedTriangles(mesh.indices)
-  if (dedupedIndices) {
+  const meshObj = new Mesh(rawToMeshOptions(mesh))
+  // Merge coincident vertices so that STL-style unshared vertex data can
+  // reconstruct a manifold solid.
+  meshObj.merge()
+  // 統合後のインデックスで重複面を落とす。重複頂点を持つ LOD4 GLB は
+  // merge() 前のインデックス比較では重複を検出できない。
+  const deduped = dedupeMergedMesh(meshObj)
+  if (deduped) {
     try {
-      const dedupedMesh = new Mesh({ ...rawToMeshOptions(mesh), triVerts: dedupedIndices })
+      const dedupedMesh = new Mesh({
+        numProp: 3,
+        vertProperties: deduped.positions,
+        triVerts: deduped.indices,
+      })
       dedupedMesh.merge()
       return new ManifoldCtor(dedupedMesh)
     } catch {
       // 重複を残さないと閉じないタイルは、そのままのメッシュで作り直す。
     }
   }
-  const meshObj = new Mesh(rawToMeshOptions(mesh))
-  // Merge coincident vertices so that STL-style unshared vertex data can
-  // reconstruct a manifold solid.
-  meshObj.merge()
   return new ManifoldCtor(meshObj)
 }
 

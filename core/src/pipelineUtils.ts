@@ -682,11 +682,21 @@ export async function buildPrintableGeometryFromMeshes(
   terrainMesh: RawMesh | null,
   bounds: Bounds,
   options: ExportOptions,
+  onProgress?: (progress: number, message: string) => void,
 ): Promise<PrintableGeometryResult> {
   const totalStart = performance.now()
-  const build = await buildPrintableGeometry(buildingMeshes, terrainMesh, bounds, options, true)
+  const build = await buildPrintableGeometry(
+    buildingMeshes,
+    terrainMesh,
+    bounds,
+    options,
+    true,
+    undefined,
+    onProgress,
+  )
   try {
     const getMeshStart = performance.now()
+    onProgress?.(92, '最終形状: メッシュ化中…')
     // 分割時は合体メッシュを分割前に取得済みなので、残るのは 2 パーツのメッシュ化。
     const mesh = build.manifold ? rawMeshFromManifold(build.manifold, build.voidId) : build.mesh
     if (!mesh) throw new Error('プレビュー形状の生成に失敗しました')
@@ -697,6 +707,7 @@ export async function buildPrintableGeometryFromMeshes(
         }
       : undefined
     const getMesh = performance.now() - getMeshStart
+    onProgress?.(99, '最終形状: 仕上げ中…')
     return {
       mesh,
       warnings: build.warnings,
@@ -729,6 +740,7 @@ async function buildPrintableGeometry(
   options: ExportOptions,
   captureMergedMesh = false,
   layerMeshes?: LayerMeshes | null,
+  onProgress?: (progress: number, message: string) => void,
 ): Promise<PrintableGeometryBuild> {
   const scale = options.scale ?? 1
   const includeSpanning = options.includeSpanningBuildings ?? false
@@ -782,6 +794,7 @@ async function buildPrintableGeometry(
     throw new Error(`Invalid shellThickness: ${shellThickness}`)
   }
 
+  onProgress?.(0, '最終形状: 前処理中…')
   // Weld & split into connected components so each building is a separate
   // component for deduping and filtering.
   const preprocessStart = performance.now()
@@ -789,6 +802,7 @@ async function buildPrintableGeometry(
   const uniqueComponents = dedupeComponents(components)
   alignFlatTerrainToBuildings(terrainMesh, uniqueComponents)
   timings.preprocess = performance.now() - preprocessStart
+  onProgress?.(10, `最終形状: 前処理完了（${uniqueComponents.length}棟）`)
 
   // Scale the terrain before hollowing so cavity and cutter dimensions match
   // the final model space.
@@ -837,7 +851,14 @@ async function buildPrintableGeometry(
   let cutter2dCount = 0
   let cutter3dCount = 0
   const cutter2dDiagnostics = createCutter2DDiagnostics()
+  const progressStep = Math.max(1, Math.floor(uniqueComponents.length / 40))
   for (let j = 0; j < uniqueComponents.length; j++) {
+    if (j % progressStep === 0 || j === uniqueComponents.length - 1) {
+      onProgress?.(
+        10 + ((j + 1) / Math.max(1, uniqueComponents.length)) * 55,
+        `最終形状: 建物を処理中… (${j + 1}/${uniqueComponents.length})`,
+      )
+    }
     const comp = uniqueComponents[j]
     if (pickPoints.length > 0) {
       const matched = pickPoints.some((p) => componentContainsPoint(comp, p.lon, p.lat, bounds))
@@ -964,6 +985,7 @@ async function buildPrintableGeometry(
   }
 
   const unionStart = performance.now()
+  onProgress?.(68, '最終形状: 地形と建物を合成中…')
   const terrainManifold = terrainMesh ? await createManifoldFromMesh(terrainMesh) : null
   let union: Manifold
   try {
@@ -987,6 +1009,7 @@ async function buildPrintableGeometry(
     )
   }
   timings.union = performance.now() - unionStart
+  onProgress?.(75, '最終形状: 合成完了')
   let final: Manifold = union
   // 完成 Manifold / 分割パーツを呼び出し側へ返したか（true なら finally で破棄しない）。
   let transferred = false
@@ -996,6 +1019,7 @@ async function buildPrintableGeometry(
   let voidId: number | undefined
   try {
     const hollowStart = performance.now()
+    onProgress?.(78, '最終形状: 中空化中…')
     // 分割（splitAtGround）でも空洞メッシュを使うためスコープを外に持つ。
     let cavityMesh: RawMesh | null = null
     if (hollowActive && terrainMesh) {
@@ -1034,6 +1058,7 @@ async function buildPrintableGeometry(
       }
     }
     timings.hollowCavity = performance.now() - hollowStart
+    onProgress?.(82, '最終形状: 空洞を検査中…')
 
     // 完成モデルの密閉空洞を検出する（検証済み方式: 非制限ボイドの分解）。
     // 底面開通の一般到達性判定は未実施のため、レポートでは unverified とする。
@@ -1059,6 +1084,7 @@ async function buildPrintableGeometry(
       }
     }
     timings.sealedCavityCheck = performance.now() - sealedStart
+    onProgress?.(84, '最終形状: 刻印を処理中…')
 
     // 刻印（側面・底面）。分割前に彫るため、枠の外壁の刻印は枠側に残る。
     // 刻印できない場合（面が使えない・文字がはみ出す等）は警告のみで続行する。
@@ -1084,6 +1110,7 @@ async function buildPrintableGeometry(
       }
       timings.engraving = performance.now() - engravingStart
     }
+    onProgress?.(86, '最終形状: 仕上げ中…')
 
     // 地形枠＋建物部分への分割。中空化後に分割するため、空洞は両パーツで
     // 開いたまま（枠は底面開口、建物部分は地表プレートの下面が開口）になる。
@@ -1105,6 +1132,7 @@ async function buildPrintableGeometry(
         buildingCutter: buildingCutterUnion ?? undefined,
       })
       timings.split = performance.now() - splitStart
+      onProgress?.(90, '最終形状: 分割中…')
       transferred = true
       final.delete()
       return {
@@ -1120,6 +1148,7 @@ async function buildPrintableGeometry(
     }
 
     // メッシュ化（getMesh）は呼び出し側が最後に1回だけ行う。
+    onProgress?.(90, '最終形状: 完成')
     transferred = true
     return {
       manifold: final,
