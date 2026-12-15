@@ -15,7 +15,8 @@ import { validateMesh } from '../validate.js'
 import { DEFAULT_SHELL_THICKNESS_MM } from '../pipelineUtils.js'
 import { MIN_FRAME_HEIGHT_MM } from '../frameSplit.js'
 import { hasMiterBase, hasMiterWall } from '../frameSplitConstants.js'
-import { Bounds, ExportOptions, Lod } from '../types.js'
+import { Bounds, ExportFormat, ExportOptions, Lod } from '../types.js'
+import { exportExtension, exportMimeType, isMeshExportFormat } from '../exporters/common.js'
 import type {
   EngravingAlign,
   EngravingFace,
@@ -102,6 +103,16 @@ app.post('/api/export', async (c) => {
           'Content-Type': 'application/zip',
           'Content-Disposition': 'attachment; filename="model_split.zip"',
           'X-Validation-Status': status,
+        },
+      })
+    }
+
+    if (isMeshExportFormat(options.format)) {
+      return new Response(buffer as unknown as BodyInit, {
+        headers: {
+          'Content-Type': exportMimeType(options.format),
+          'Content-Disposition': `attachment; filename="model.${exportExtension(options.format)}"`,
+          'X-Validation-Status': 'skipped',
         },
       })
     }
@@ -233,6 +244,9 @@ export function parseExportBody(body: unknown): ParseSuccess | ParseFailure {
     if (format === 'machimoki') {
       return { ok: false, error: 'splitAtGround is not supported for .machimoki' }
     }
+    if (isMeshExportFormat(format)) {
+      return { ok: false, error: `splitAtGround is not supported for .${format}` }
+    }
     if (!includeTerrain) {
       return { ok: false, error: 'splitAtGround requires includeTerrain' }
     }
@@ -353,10 +367,12 @@ function parseNumber(value: unknown): number | null {
   return null
 }
 
-function parseFormat(value: unknown): '3mf' | 'stl' | 'machimoki' | null {
+function parseFormat(value: unknown): ExportFormat | null {
   if (typeof value !== 'string') return null
   const lower = value.toLowerCase()
-  if (lower === '3mf' || lower === 'stl' || lower === 'machimoki') return lower
+  if (lower === '3mf' || lower === 'stl' || lower === 'machimoki' || isMeshExportFormat(lower)) {
+    return lower
+  }
   return null
 }
 

@@ -14,6 +14,8 @@ import {
   exportMeshWithTriangleColorsTo3MF,
 } from '../../../core/src/manifoldOps.ts'
 import { assignTriangleColors } from '../../../core/src/exportColors.ts'
+import { isMeshExportFormat } from '../../../core/src/exporters/common.ts'
+import { serializeMeshFormat } from '../../../core/src/exporters/index.ts'
 import { setEngravingFontProvider } from '../../../core/src/engraving/fontProvider.ts'
 import type { Bounds, ExportOptions, LayerMeshes, RawMesh } from '../../../core/src/types.ts'
 
@@ -130,6 +132,23 @@ async function handleSerialize(req: ExportWorkerSerializeRequest): Promise<void>
     let buffer: Uint8Array
     if (req.options.format === 'stl') {
       buffer = exportMeshesToSTL([mesh], upAxis)
+    } else if (isMeshExportFormat(req.options.format)) {
+      const colors = assignTriangleColors({
+        mesh,
+        terrainMesh: req.terrainMesh,
+        scale: req.options.scale ?? 1,
+        colors: {
+          terrain: req.options.terrainColor ?? '#ffffff',
+          building: req.options.buildingColor ?? '#ffffff',
+          bridge: req.options.bridgeColor ?? '#8fa3ad',
+          road: req.options.roadColor ?? '#7d7d7d',
+        },
+      })
+      buffer = await serializeMeshFormat(req.options.format, mesh, {
+        upAxis,
+        colors: { palette: colors.palette, perTriangle: colors.perTriangle },
+        name: 'machimoki',
+      })
     } else {
       // キャッシュ済み完成メッシュでもフル経路と同じ規則で三角形ごとに色を付ける
       // （道路は地形の色替えのみ）。Manifold への再インポートはしない。

@@ -57,10 +57,13 @@ describe('CLI argument parsers', () => {
     expect(() => parseBounds('139.70,35.70,139.69,35.69')).toThrow();
   });
 
-  it('parseFormat accepts 3mf and stl', () => {
+  it('parseFormat accepts 3mf, stl and mesh formats', () => {
     expect(parseFormat('3mf')).toBe('3mf');
     expect(parseFormat('STL')).toBe('stl');
-    expect(() => parseFormat('obj')).toThrow();
+    for (const format of ['glb', 'fbx', 'obj', 'dae', 'ply', 'dxf', 'ifc', 'step']) {
+      expect(parseFormat(format.toUpperCase())).toBe(format);
+    }
+    expect(() => parseFormat('unknown')).toThrow('Invalid format');
   });
 
   it('parseLod accepts lod1 through lod4', () => {

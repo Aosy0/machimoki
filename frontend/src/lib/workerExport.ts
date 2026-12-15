@@ -134,14 +134,24 @@ export async function runWorkerSerialize(
   })
 }
 
+const DOWNLOAD_MIME: Record<string, string> = {
+  '3mf': 'model/3mf',
+  stl: 'model/stl',
+  glb: 'model/gltf-binary',
+  fbx: 'application/octet-stream',
+  obj: 'model/obj',
+  dae: 'model/vnd.collada+xml',
+  ply: 'model/ply',
+  dxf: 'image/vnd.dxf',
+  ifc: 'application/x-ifc',
+  step: 'model/step',
+}
+
 export function triggerDownload(buffer: Uint8Array, format: string, split = false) {
   if (split) {
     downloadBuffer(buffer, 'model_split.zip', 'application/zip')
     return
   }
-  if (format === 'stl') {
-    downloadBuffer(buffer, 'model.stl', 'model/stl')
-  } else {
-    downloadBuffer(buffer, 'model.3mf', 'model/3mf')
-  }
+  const extension = format in DOWNLOAD_MIME ? format : '3mf'
+  downloadBuffer(buffer, `model.${extension}`, DOWNLOAD_MIME[extension])
 }

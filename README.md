@@ -1,6 +1,6 @@
 # machimoki
 
-PLATEAU 3D都市モデル（建物）と地形データ（地理院タイル / PLATEAU Terrain）から、3Dプリント可能な水密（watertight）メッシュ（3MF / STL）を生成するツールです。
+PLATEAU 3D都市モデル（建物）と地形データ（地理院タイル / PLATEAU Terrain）から、3Dプリント可能な水密（watertight）メッシュ（3MF / STL）や、3D・ゲームエンジン/CAD向けの各種形式（GLB / FBX / OBJ / DAE / PLY / DXF / IFC / STEP）を生成するツールです。
 
 Webブラウザ上で直感的に範囲選択・プレビューができるほか、ヘッドレスなCLIおよびHTTP APIを通じたモデル生成・メッシュ検証にも対応しています。
 
@@ -74,7 +74,7 @@ npm test
 ### Web UI
 1. ブラウザで [http://localhost:5173](http://localhost:5173) を開きます。
 2. 地図上でエクスポートしたいエリアを矩形選択します。
-3. プレビューを確認し、3MF または STL 形式でダウンロードします。
+3. プレビューを確認し、エクスポート形式を選んでダウンロードします（3Dプリント: 3MF / STL、3D・ゲームエンジン: GLB / FBX / OBJ / DAE / PLY、CAD: DXF / IFC / STEP）。
 4. 設定パネルの「刻印モードを開始」を押すと、**刻印専用UI**に切り替わります（右の設定パネルは隠れ、
    3Dビュー外周にアクセント色のグローと上部バナーが出ます）。面（底面/南/北/東/西）・
    内容（地名・座標・メッシュコード・縮尺・出典・作成年・自由入力）・大きさ・行の揃え
@@ -121,6 +121,8 @@ npx tsx core/src/cli/index.ts export \
 # メッシュの検証
 npx tsx core/src/cli/index.ts validate --file model.3mf --json
 ```
+
+`--format` は `3mf` / `stl` に加え `glb` / `fbx` / `obj` / `dae` / `ply` / `dxf` / `ifc` / `step` に対応します。追加形式はメッシュ（と三角形ごとの色）のみを書き出し、メッシュ検証と `--split-at-ground` は `3mf` / `stl` のみ対応です。
 
 `--open-bottom` を指定すると、地形スライスと建物の内部をくり抜き、底面が開いた
 中空シェルとして出力します（外形は変わりません）。`--shell-thickness` で壁の厚み
@@ -244,7 +246,7 @@ curl -X POST http://localhost:3000/api/export \
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| `POST` | `/api/export` | パラメータを受け取り、3MF/STLバイナリを返却。`splitAtGround: true` 時は2パーツ入りZIP（`model_split.zip`） |
+| `POST` | `/api/export` | パラメータを受け取り、3MF/STLまたは追加メッシュ形式のバイナリを返却。追加形式は検証をスキップ（`X-Validation-Status: skipped`）。`splitAtGround: true` 時は2パーツ入りZIP（`model_split.zip`、3MF/STLのみ） |
 | `POST` | `/api/validate` | multipart `file` を受け取り、検証結果JSONを返却 |
 
 #### 検証の合否基準

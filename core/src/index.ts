@@ -71,8 +71,19 @@ export type { SectionAxis } from './manifoldOps.js'
 export { createSectionSlicer } from './sectionSlicer.js'
 export type { SectionSlicer } from './sectionSlicer.js'
 
+export {
+  exportExtension,
+  exportMimeType,
+  isMeshExportFormat,
+  isValidateableFormat,
+  MESH_EXPORT_FORMATS,
+  serializeMeshFormat,
+} from './exporters/index.js'
+export type { MeshExportFormat, MeshExportOptions } from './exporters/common.js'
+
 export type {
   Bounds,
+  ExportFormat,
   ExportOptions,
   ExportResult,
   LayerMeshes,

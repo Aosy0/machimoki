@@ -10,6 +10,7 @@ import {
 } from '../../../core/src/frameSplitConstants.ts'
 import type { EngravingOptions } from '../../../core/src/engraving/types.ts'
 import type { Lod } from '../lib/catalogApi'
+import type { ExportFormat } from '../types/api'
 import {
   PREVIEW_QUALITY_PROFILES,
   type PreviewQualityOverride,
@@ -27,7 +28,7 @@ export interface Parameters {
   includeTerrain: boolean
   showTerrainImagery: boolean
   lod: Lod
-  exportFormat: '3mf' | 'stl' | 'machimoki'
+  exportFormat: ExportFormat
   buildingColor: string
   terrainColor: string
   upAxis: 'z-up' | 'y-up'
@@ -408,8 +409,22 @@ function ParameterPanel({
               }
               style={selectStyle}
             >
-              <option value="3mf">3MF</option>
-              <option value="stl">STL</option>
+              <optgroup label="3Dプリント">
+                <option value="3mf">3MF</option>
+                <option value="stl">STL</option>
+              </optgroup>
+              <optgroup label="3D / ゲームエンジン">
+                <option value="glb">GLB (glTF Binary)</option>
+                <option value="fbx">FBX</option>
+                <option value="obj">OBJ</option>
+                <option value="dae">DAE (COLLADA)</option>
+                <option value="ply">PLY</option>
+              </optgroup>
+              <optgroup label="CAD">
+                <option value="dxf">DXF</option>
+                <option value="ifc">IFC</option>
+                <option value="step">STEP</option>
+              </optgroup>
               {/* .machimoki は本番未対応のためUIから非表示（型・core実装は維持） */}
             </select>
           </div>
@@ -845,12 +860,16 @@ function ParameterPanel({
                   </div>
                 )}
 
-                <CheckRow
-                  checked={parameters.splitAtGround}
-                  onChange={handleSplitAtGroundChange}
-                  label="土台と建物に分割"
-                />
-                {parameters.splitAtGround && <p style={flatNoteStyle}>底面開口も自動でON</p>}
+                {(parameters.exportFormat === '3mf' || parameters.exportFormat === 'stl') && (
+                  <>
+                    <CheckRow
+                      checked={parameters.splitAtGround}
+                      onChange={handleSplitAtGroundChange}
+                      label="土台と建物に分割"
+                    />
+                    {parameters.splitAtGround && <p style={flatNoteStyle}>底面開口も自動でON</p>}
+                  </>
+                )}
 
                 <div>
                   <div style={fieldHeaderStyle}>

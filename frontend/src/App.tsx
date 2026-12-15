@@ -946,7 +946,7 @@ function App() {
       flattenBottom: parameters.flattenBottom,
       reflectActualElevation: parameters.reflectActualElevation,
       terrainGridSize: resolvedTerrainGridSize,
-      format: parameters.exportFormat as '3mf' | 'stl' | 'machimoki',
+      format: parameters.exportFormat,
       machimokiModelFormat: parameters.exportFormat === 'machimoki' ? ('3mf' as const) : undefined,
       lod: parameters.lod,
       includeTerrain: parameters.includeTerrain,
@@ -958,7 +958,10 @@ function App() {
       openBottom: parameters.openBottom,
       shellThickness: parameters.shellThickness,
       hollowBuildings: parameters.hollowBuildings,
-      splitAtGround: parameters.openBottom && parameters.splitAtGround,
+      splitAtGround:
+        (parameters.exportFormat === '3mf' || parameters.exportFormat === 'stl') &&
+        parameters.openBottom &&
+        parameters.splitAtGround,
       pickPoints,
       excludedGmlIds: excludedBuildingIds.length > 0 ? excludedBuildingIds : undefined,
       engraving: parameters.engraving.enabled ? parameters.engraving : undefined,
@@ -1184,7 +1187,10 @@ function App() {
         openBottom: parameters.openBottom,
         shellThickness: parameters.shellThickness,
         hollowBuildings: parameters.hollowBuildings,
-        splitAtGround: parameters.openBottom && parameters.splitAtGround,
+        splitAtGround:
+          (parameters.exportFormat === '3mf' || parameters.exportFormat === 'stl') &&
+          parameters.openBottom &&
+          parameters.splitAtGround,
         pickPoints,
         excludedGmlIds: excludedBuildingIds.length > 0 ? excludedBuildingIds : undefined,
         engraving: parameters.engraving.enabled ? parameters.engraving : undefined,

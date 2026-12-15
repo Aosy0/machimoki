@@ -22,7 +22,8 @@ import { validateMesh } from '../validate.js'
 import { DEFAULT_SHELL_THICKNESS_MM } from '../pipelineUtils.js'
 import { MIN_FRAME_HEIGHT_MM } from '../frameSplit.js'
 import { hasMiterBase, hasMiterWall } from '../frameSplitConstants.js'
-import { Bounds, ExportOptions, Lod } from '../types.js'
+import { Bounds, ExportFormat, ExportOptions, Lod } from '../types.js'
+import { isValidateableFormat, MESH_EXPORT_FORMATS } from '../exporters/common.js'
 import type {
   EngravingAlign,
   EngravingFace,
@@ -51,12 +52,19 @@ export function parseBounds(value: string): Bounds {
   return { west, south, east, north }
 }
 
-export function parseFormat(value: string): '3mf' | 'stl' {
+export function parseFormat(value: string): ExportFormat {
   const lower = value.toLowerCase()
-  if (lower !== '3mf' && lower !== 'stl') {
-    throw new Error(`Invalid format: ${value}. Expected 3mf or stl`)
+  if (
+    lower !== '3mf' &&
+    lower !== 'stl' &&
+    lower !== 'machimoki' &&
+    !(MESH_EXPORT_FORMATS as readonly string[]).includes(lower)
+  ) {
+    throw new Error(
+      `Invalid format: ${value}. Expected 3mf, stl, machimoki, ${MESH_EXPORT_FORMATS.join(', ')}`,
+    )
   }
-  return lower
+  return lower as ExportFormat
 }
 
 export function parseLod(value: string): Lod {
@@ -304,7 +312,12 @@ program
     'place the model base at sea level (reflect actual elevation)',
     false,
   )
-  .option('--format <3mf|stl>', 'output format', parseFormat, '3mf')
+  .option(
+    '--format <3mf|stl|glb|fbx|obj|dae|ply|dxf|ifc|step>',
+    'output format',
+    parseFormat,
+    '3mf',
+  )
   .requiredOption('--output <file>', 'output file path')
   .option('--lod <lod1|lod2|lod3|lod4>', 'building LOD', parseLod, 'lod1')
   .option('--up-axis <z-up|y-up>', 'which axis points up in the output', parseUpAxis, 'z-up')
@@ -388,6 +401,9 @@ program
       )
     }
     if (options.splitAtGround) {
+      if (!isValidateableFormat(options.format)) {
+        throw new Error(`--split-at-ground is not supported for ${options.format}`)
+      }
       if (!options.terrain) {
         throw new Error('--split-at-ground requires terrain (do not use --no-terrain)')
       }
@@ -431,9 +447,9 @@ program
       exportOptions.engraving = engraving
       if (engraving.enabled) {
         configureNodeEngravingFont()
-        if (exportOptions.format === 'stl') {
+        if (exportOptions.format !== '3mf') {
           console.error(
-            'Warning: STLはメタデータを持てないため、刻印テキストはファイルに保存されません',
+            `Warning: ${exportOptions.format.toUpperCase()}はメタデータを持てないため、刻印テキストはファイルに保存されません`,
           )
         }
       } else {
@@ -487,6 +503,9 @@ program
     await writeFile(options.output, buffer)
     console.error(`Wrote ${buffer.length} bytes to ${options.output}`)
 
+    if (!isValidateableFormat(options.format)) {
+      return
+    }
     const mimeType = detectMimeType(options.output)
     const result = await validateMesh(buffer, mimeType)
     if (result.status === 'fail') {

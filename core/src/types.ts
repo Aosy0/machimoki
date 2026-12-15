@@ -18,7 +18,9 @@ export type Lod = 'lod1' | 'lod2' | 'lod3' | 'lod4'
 /** プレビューに重ねる PLATEAU レイヤー（brid=橋梁, tran=交通/道路）。 */
 export type LayerType = 'brid' | 'tran'
 
-export type ExportFormat = '3mf' | 'stl' | 'machimoki'
+export type MeshExportFormat = 'glb' | 'fbx' | 'obj' | 'dae' | 'ply' | 'dxf' | 'ifc' | 'step'
+
+export type ExportFormat = '3mf' | 'stl' | 'machimoki' | MeshExportFormat
 
 export interface ExportOptions {
   terrainThickness: number

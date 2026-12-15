@@ -40,6 +40,8 @@ import {
   voidSurfaceDirections,
 } from './manifoldOps.js'
 import { assignTriangleColors } from './exportColors.js'
+import { isMeshExportFormat } from './exporters/common.js'
+import { serializeMeshFormat } from './exporters/index.js'
 import { MIN_FRAME_HEIGHT_MM, splitFrameAndBuildings } from './frameSplit.js'
 import {
   BASE_EXTENSION_MM,
@@ -1200,6 +1202,9 @@ export async function serializeSplitParts(
   buildings: Manifold,
   options: ExportOptions,
 ): Promise<{ buffer: Uint8Array; split: SplitExportParts }> {
+  if (options.format !== 'stl' && options.format !== '3mf') {
+    throw new Error(`分割は ${options.format} 形式では未対応です`)
+  }
   const upAxis = options.upAxis ?? 'z-up'
   const format = options.format === 'stl' ? 'stl' : '3mf'
   const metadata = engravingMetadata(options)
@@ -1233,8 +1238,8 @@ export async function buildSplitModelFromFinalMesh(
   terrainMesh: RawMesh,
   options: ExportOptions,
 ): Promise<{ buffer: Uint8Array; split: SplitExportParts }> {
-  if (options.format === 'machimoki') {
-    throw new Error('分割は .machimoki 形式では未対応です')
+  if (options.format === 'machimoki' || isMeshExportFormat(options.format)) {
+    throw new Error(`分割は ${options.format} 形式では未対応です`)
   }
   if (!(options.openBottom ?? false)) {
     throw new Error('分割には「底面を開口」が必要です')
@@ -1338,6 +1343,29 @@ export async function buildPrintableModelFromMeshes(
         indices: new Uint32Array(rawMesh.triVerts),
       }
       return { buffer: exportMeshesToSTL([mesh], upAxis), warnings, hollowing }
+    }
+
+    if (isMeshExportFormat(options.format)) {
+      const mesh = rawMeshFromManifold(build.manifold)
+      const colors = assignTriangleColors({
+        mesh,
+        terrainMesh: build.terrainMesh,
+        bridgeMeshes: build.scaledLayerMeshes?.brid,
+        roadMeshes: build.scaledLayerMeshes?.tran,
+        scale: options.scale ?? 1,
+        colors: {
+          terrain: options.terrainColor ?? '#ffffff',
+          building: options.buildingColor ?? '#ffffff',
+          bridge: options.bridgeColor ?? '#8fa3ad',
+          road: options.roadColor ?? '#7d7d7d',
+        },
+      })
+      const buffer = await serializeMeshFormat(options.format, mesh, {
+        upAxis,
+        colors: { palette: colors.palette, perTriangle: colors.perTriangle },
+        name: 'machimoki',
+      })
+      return { buffer, warnings, hollowing }
     }
 
     // 完成メッシュの三角形ごとに地形・建物・橋梁・道路の色を割り当てる。

@@ -9,7 +9,18 @@ export interface Bounds {
 
 export type UpAxis = 'z-up' | 'y-up'
 export type Lod = 'lod1' | 'lod2' | 'lod3' | 'lod4'
-export type ExportFormat = '3mf' | 'stl' | 'machimoki'
+export type ExportFormat =
+  | '3mf'
+  | 'stl'
+  | 'machimoki'
+  | 'glb'
+  | 'fbx'
+  | 'obj'
+  | 'dae'
+  | 'ply'
+  | 'dxf'
+  | 'ifc'
+  | 'step'
 
 export interface ExportOptions {
   terrainThickness: number
