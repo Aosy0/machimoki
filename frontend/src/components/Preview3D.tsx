@@ -52,6 +52,7 @@ import {
   type ShadowLevel,
 } from '../lib/previewQuality'
 import { sunLightDirection } from '../lib/previewLighting'
+import { attachPreviewCameraControl } from '../lib/previewCameraControl'
 import { placeHoverCard, type Box } from '../lib/hoverCardPlacement'
 import { LAYER_COLORS } from '../lib/layerColors'
 import { CAD_FACET_LIGHTING_GLSL } from '../lib/cadShader'
@@ -327,79 +328,6 @@ function clearGlobeClippingPlanes(globe: {
   clippingPlanes: ClippingPlaneCollection | undefined
 }): void {
   globe.clippingPlanes = undefined
-}
-
-// 平行投影中のホイールズーム。Cesium のズームはカメラ位置を動かすだけで
-// ortho の frustum.width を変えないため見た目の拡大率が変化しない。
-// enableZoom を切って width を直接スケールする(1ノッチ≒5%)。
-const ORTHO_ZOOM_MIN_WIDTH = 1
-const ORTHO_ZOOM_MAX_WIDTH = 20000
-const ORTHO_ZOOM_PER_NOTCH = 0.0005
-
-function attachOrthographicZoom(viewer: Viewer): () => void {
-  const controller = viewer.scene.screenSpaceCameraController
-  controller.enableZoom = false
-  const canvas = viewer.scene.canvas
-  const clampWidth = (width: number): number =>
-    Math.min(Math.max(width, ORTHO_ZOOM_MIN_WIDTH), ORTHO_ZOOM_MAX_WIDTH)
-  const onWheel = (e: WheelEvent): void => {
-    if (viewer.isDestroyed()) return
-    const frustum = viewer.camera.frustum
-    if (!(frustum instanceof OrthographicFrustum)) return
-    const width = frustum.width
-    if (typeof width !== 'number' || !Number.isFinite(width)) return
-    e.preventDefault()
-    // Firefox等の line 単位ホイールをピクセル相当へ揃える
-    const delta = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 40 : e.deltaY
-    const factor = Math.exp(delta * ORTHO_ZOOM_PER_NOTCH)
-    frustum.width = clampWidth(width * factor)
-    viewer.scene.requestRender()
-  }
-
-  // 平行投影では Cesium 標準のピンチズームも無効になるため、2本指の距離で代替する。
-  let pinchStartDistance: number | null = null
-  let pinchStartWidth = 0
-  const touchDistance = (touches: TouchList): number =>
-    Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY)
-  const onTouchStart = (e: TouchEvent): void => {
-    if (viewer.isDestroyed() || e.touches.length !== 2) return
-    const frustum = viewer.camera.frustum
-    if (!(frustum instanceof OrthographicFrustum)) return
-    const width = frustum.width
-    if (typeof width !== 'number' || !Number.isFinite(width)) return
-    pinchStartDistance = touchDistance(e.touches)
-    pinchStartWidth = width
-    e.preventDefault()
-  }
-  const onTouchMove = (e: TouchEvent): void => {
-    if (viewer.isDestroyed() || e.touches.length !== 2 || pinchStartDistance === null) return
-    const frustum = viewer.camera.frustum
-    if (!(frustum instanceof OrthographicFrustum)) return
-    const distance = touchDistance(e.touches)
-    if (distance <= 0 || pinchStartDistance <= 0) return
-    frustum.width = clampWidth(pinchStartWidth * (pinchStartDistance / distance))
-    e.preventDefault()
-    viewer.scene.requestRender()
-  }
-  const onTouchEnd = (e: TouchEvent): void => {
-    if (e.touches.length < 2) pinchStartDistance = null
-  }
-
-  canvas.addEventListener('wheel', onWheel, { passive: false })
-  canvas.addEventListener('touchstart', onTouchStart, { passive: false })
-  canvas.addEventListener('touchmove', onTouchMove, { passive: false })
-  canvas.addEventListener('touchend', onTouchEnd)
-  canvas.addEventListener('touchcancel', onTouchEnd)
-  return () => {
-    canvas.removeEventListener('wheel', onWheel)
-    canvas.removeEventListener('touchstart', onTouchStart)
-    canvas.removeEventListener('touchmove', onTouchMove)
-    canvas.removeEventListener('touchend', onTouchEnd)
-    canvas.removeEventListener('touchcancel', onTouchEnd)
-    if (!viewer.isDestroyed()) {
-      controller.enableZoom = true
-    }
-  }
 }
 
 function applyContour(viewer: Viewer, style: GsiTileStyle): void {
@@ -1052,7 +980,6 @@ export default function Preview3D({
   }, [isDevMode])
   const isOrthographicRef = useRef(false)
   const toggleProjectionRef = useRef<(() => void) | null>(null)
-  const orthoWheelCleanupRef = useRef<(() => void) | null>(null)
   const applyPresetViewRef = useRef<
     ((headingDeg: number, pitchDeg: number, opts?: { useTop?: boolean }) => void) | null
   >(null)
@@ -1627,8 +1554,6 @@ export default function Preview3D({
     if (!viewer) return false
     if (isOrthographicRef.current) return true
     viewer.camera.switchToOrthographicFrustum()
-    // 平行投影では Cesium 既定のズームが効かないため、wheel→frustum.width へ差し替える
-    orthoWheelCleanupRef.current = attachOrthographicZoom(viewer)
     isOrthographicRef.current = true
     setIsOrthographic(true)
     try {
@@ -1643,13 +1568,7 @@ export default function Preview3D({
     const viewer = viewerRef.current
     if (!viewer) return
     if (isOrthographicRef.current) {
-      orthoWheelCleanupRef.current?.()
-      orthoWheelCleanupRef.current = null
       viewer.camera.switchToPerspectiveFrustum()
-      // 刻印モード中は Cesium 既定ズームへ戻さない（底面ビューの反転防止）。
-      if (engravingEditActiveRef.current) {
-        viewer.scene.screenSpaceCameraController.enableZoom = false
-      }
       isOrthographicRef.current = false
       setIsOrthographic(false)
       try {
@@ -2154,15 +2073,6 @@ export default function Preview3D({
     viewer.scene.globe.lightingFadeInDistance = 1000.0
     viewer.scene.globe.depthTestAgainstTerrain = true
 
-    viewer.scene.screenSpaceCameraController.maximumZoomDistance = 10000.0
-
-    // ホイール1ノッチの変化が大きすぎるため、ズーム倍率を既定(5.0)から半分にする。
-    // 変化量は距離比例で、1ノッチ(Chrome, deltaY=100)あたりの拡大率は zoomFactor に比例する。
-    viewer.scene.screenSpaceCameraController.zoomFactor = 2.5
-
-    // モデルの下側へ回り込めるようにする。真下からの見上げまで許可。
-    viewer.scene.screenSpaceCameraController.maximumTiltAngle = Math.PI
-
     // includeTerrain=true では globe.show=false + 地形は Primitive のため、Cesium の
     // 地面衝突判定が無効(Scene.getHeight は globe.show か enableCollision=true の3D Tilesしか
     // 見ない)。さらに globe.show=false 中は Globe の地形タイル更新自体が止まり globe.getHeight も
@@ -2283,6 +2193,22 @@ export default function Preview3D({
 
     viewerRef.current = viewer
     ;(window as any).__cesiumViewer = viewer
+    const previewCameraCleanup = attachPreviewCameraControl(viewer, {
+      isBlocked: () => engravingEditActiveRef.current,
+      onInteractStart: () => cancelDive(),
+      getTarget: () => {
+        if (finalShapeActiveRef.current) {
+          const sphere = finalShapeCombinedSphere()
+          if (sphere) return sphere.center
+        }
+        return terrainBoundingSphereRef.current?.center ?? null
+      },
+      onMoveEnd: () => {
+        if (viewer.isDestroyed()) return
+        viewer.camera.moveEnd.raiseEvent()
+        viewer.scene.requestRender()
+      },
+    })
     ;(window as any).__previewControls = {
       toggleProjection: () => toggleProjectionRef.current?.(),
       setView: (headingDeg: number, pitchDeg: number, opts?: any) =>
@@ -2432,8 +2358,7 @@ export default function Preview3D({
       try {
         viewer.scene.postRender.removeEventListener(onEngravingOverlayPostRender)
       } catch {}
-      orthoWheelCleanupRef.current?.()
-      orthoWheelCleanupRef.current = null
+      previewCameraCleanup()
       viewer.destroy()
       viewerRef.current = null
     }
@@ -5469,8 +5394,8 @@ export default function Preview3D({
   }, [engravingEditActive])
 
   // 刻印モード中は Cesium 既定のズームを使わず、面ビューの注視点・向き・up を
-  // 固定したまま距離だけを変える自前ズームにする。既定ズームは pitch±90° の
-  // 特異点で up を再計算するため、底面ビューで画面が上下反転する。
+  // 固定したまま距離（平行投影は frustum.width）だけを変える自前ズームにする。
+  // 既定ズームは pitch±90° の特異点で up を再計算するため、底面ビューで画面が上下反転する。
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer || !engravingEditActive) return
@@ -5480,8 +5405,6 @@ export default function Preview3D({
     controller.enableZoom = false
     const onWheel = (event: WheelEvent): void => {
       if (!engravingEditActiveRef.current || engravingZoomRef.current === null) return
-      // 平行投影は既存の orthographic zoom ハンドラ（frustum.width）に任せる。
-      if (viewer.camera.frustum instanceof OrthographicFrustum) return
       event.preventDefault()
       // Firefox等の line 単位ホイールをピクセル相当へ揃える。
       const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 40 : event.deltaY

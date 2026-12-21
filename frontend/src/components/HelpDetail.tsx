@@ -60,30 +60,18 @@ function mapControls(hasCoarsePointer: boolean): ControlRow[] {
 function previewControls(hasCoarsePointer: boolean): ControlRow[] {
   return hasCoarsePointer
     ? [
-        { action: '1本指ドラッグ', effect: '視点移動' },
-        { action: '2本指ドラッグ', effect: '拡大・縮小' },
+        { action: '1本指ドラッグ', effect: '回転' },
+        { action: '2本指ドラッグ', effect: '移動' },
+        { action: 'ピンチ', effect: 'ズーム' },
         { action: '建物をタップ', effect: '削除' },
         { action: '「元に戻す」', effect: '削除の取り消し' },
       ]
     : [
-        { action: '左ドラッグ', effect: '視点移動' },
-        { action: '右ドラッグ・ホイール', effect: 'ズーム' },
-        {
-          action: (
-            <>
-              中ドラッグ・<kbd style={kbdStyle}>Ctrl</kbd>＋ドラッグ
-            </>
-          ),
-          effect: '傾き',
-        },
-        {
-          action: (
-            <>
-              <kbd style={kbdStyle}>Shift</kbd>＋左ドラッグ
-            </>
-          ),
-          effect: '見回し',
-        },
+        { action: '左ドラッグ', effect: '回転' },
+        { action: '右・中ドラッグ', effect: '移動' },
+        { action: 'ホイール', effect: 'ズーム' },
+        { action: '建物をクリック', effect: '削除' },
+        { action: '「元に戻す」', effect: '削除の取り消し' },
       ]
 }
 
