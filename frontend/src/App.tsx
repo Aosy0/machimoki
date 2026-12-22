@@ -187,8 +187,23 @@ function loadStoredParameters(): Parameters {
   return DEFAULT_PARAMETERS
 }
 
-/** 保存済みのタブを読む。 */
+/** このページ読み込みがリロード（F5・再読み込みボタン）によるものか。 */
+function isReloadNavigation(): boolean {
+  try {
+    const entry = performance.getEntriesByType('navigation')[0] as
+      | PerformanceNavigationTiming
+      | undefined
+    if (entry?.type) return entry.type === 'reload'
+    const legacy = (performance as Performance & { navigation?: { type?: number } }).navigation
+    return legacy?.type === 1
+  } catch {
+    return false
+  }
+}
+
+/** 保存済みのタブを読む。リロード時だけ前回の画面を復元し、通常アクセスは地図を開く。 */
 function loadStoredTab(): Tab {
+  if (!isReloadNavigation()) return 'map'
   try {
     const raw = localStorage.getItem(TAB_STORAGE_KEY)
     if (raw === 'map' || raw === 'preview') return raw
@@ -1240,6 +1255,28 @@ function App() {
     setMapFailed(false)
     setMapLibreMap(map)
   }, [])
+
+  // 初回表示は前回選択した範囲周辺を映す（久しぶりのアクセスでも地図タブが既定）。
+  const mapInitialBoundsFitRef = useRef(false)
+  useEffect(() => {
+    if (!mapLibreMap || mapInitialBoundsFitRef.current) return
+    mapInitialBoundsFitRef.current = true
+    const bounds = storedSelectionBounds
+    if (!bounds) return
+    const fitted = mapLibreMap.cameraForBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ] as [[number, number], [number, number]],
+      { padding: 56 },
+    ) as unknown as { center?: { lng: number; lat: number }; zoom?: number } | undefined
+    const center = fitted?.center ?? {
+      lng: (bounds.west + bounds.east) / 2,
+      lat: (bounds.south + bounds.north) / 2,
+    }
+    const zoom = fitted?.zoom ?? mapLibreMap.getZoom()
+    mapLibreMap.jumpTo({ center, zoom })
+  }, [mapLibreMap, storedSelectionBounds])
 
   const handleMapUnload = useCallback(() => {
     setMapLibreMap(null)

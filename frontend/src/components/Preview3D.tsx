@@ -1640,31 +1640,34 @@ export default function Preview3D({
         } else {
           viewer.camera.setView({ destination, orientation: targetOrientation })
         }
-      } else if (terrainBoundingSphereRef.current) {
-        const offset = new HeadingPitchRange(
-          CesiumMath.toRadians(headingDeg),
-          CesiumMath.toRadians(pitchDeg),
-          range,
-        )
-        if (animate) {
-          viewer.camera.flyToBoundingSphere(terrainBoundingSphereRef.current, {
-            duration: PRESET_VIEW_ANIM_SEC,
-            offset,
-          })
-        } else {
-          viewer.camera.viewBoundingSphere(terrainBoundingSphereRef.current, offset)
-          viewer.camera.lookAtTransform(Matrix4.IDENTITY)
-        }
       } else {
-        const destination = Cartesian3.fromDegrees(flyLon, flyLat, range)
-        if (animate) {
-          viewer.camera.flyTo({
-            destination,
-            orientation: targetOrientation,
-            duration: PRESET_VIEW_ANIM_SEC,
-          })
+        const sphere = currentModelSphere()
+        if (sphere) {
+          const offset = new HeadingPitchRange(
+            CesiumMath.toRadians(headingDeg),
+            CesiumMath.toRadians(pitchDeg),
+            range,
+          )
+          if (animate) {
+            viewer.camera.flyToBoundingSphere(sphere, {
+              duration: PRESET_VIEW_ANIM_SEC,
+              offset,
+            })
+          } else {
+            viewer.camera.viewBoundingSphere(sphere, offset)
+            viewer.camera.lookAtTransform(Matrix4.IDENTITY)
+          }
         } else {
-          viewer.camera.setView({ destination, orientation: targetOrientation })
+          const destination = Cartesian3.fromDegrees(flyLon, flyLat, range)
+          if (animate) {
+            viewer.camera.flyTo({
+              destination,
+              orientation: targetOrientation,
+              duration: PRESET_VIEW_ANIM_SEC,
+            })
+          } else {
+            viewer.camera.setView({ destination, orientation: targetOrientation })
+          }
         }
       }
       viewer.scene.requestRender()
@@ -1691,7 +1694,7 @@ export default function Preview3D({
       const heightMeters = CesiumMath.toRadians(bounds.north - bounds.south) * 6371000
       const range = Math.max(Math.max(widthMeters, heightMeters) * 2.4, 300)
       cameraFramedForRef.current = bounds
-      const sphere = terrainBoundingSphereRef.current
+      const sphere = currentModelSphere()
       if (sphere) {
         viewer.camera.flyToBoundingSphere(sphere, {
           duration: durationSec,
@@ -1785,7 +1788,7 @@ export default function Preview3D({
       const state = diveStateRef.current
       if (!viewer || !state || !(viewer.camera.frustum instanceof OrthographicFrustum)) return false
       cancelDive()
-      const target = Cartesian3.fromDegrees(state.centerLon, state.centerLat, 0)
+      const target = modelCenterAt(state.centerLon, state.centerLat)
       const durationMs = Math.max(0, durationSec * 1000)
       const startTime = performance.now()
       const step = (now: number): void => {
@@ -1866,7 +1869,7 @@ export default function Preview3D({
       if (!viewer || !bounds || engravingEditActiveRef.current) return false
       if (!isOrthographicRef.current) {
         // 透視投影から戻るときは、現在の見え方に合わせた幅で平行投影へ切り替える。
-        const exitTarget = Cartesian3.fromDegrees(info.centerLon, info.centerLat, 0)
+        const exitTarget = modelCenterAt(info.centerLon, info.centerLat)
         const distanceToTarget = Cartesian3.distance(viewer.camera.position, exitTarget)
         const frustum = viewer.camera.frustum as PerspectiveFrustum
         const visibleWidth =
@@ -1897,7 +1900,7 @@ export default function Preview3D({
       const state = exitStateRef.current
       if (!viewer || !state || !(viewer.camera.frustum instanceof OrthographicFrustum)) return false
       cancelDive()
-      const target = Cartesian3.fromDegrees(state.centerLon, state.centerLat, 0)
+      const target = modelCenterAt(state.centerLon, state.centerLat)
       const camPos = viewer.camera.position
       const up = Cartesian3.normalize(camPos, new Cartesian3())
       const fwd = viewer.camera.directionWC
@@ -2196,13 +2199,7 @@ export default function Preview3D({
     const previewCameraCleanup = attachPreviewCameraControl(viewer, {
       isBlocked: () => engravingEditActiveRef.current,
       onInteractStart: () => cancelDive(),
-      getTarget: () => {
-        if (finalShapeActiveRef.current) {
-          const sphere = finalShapeCombinedSphere()
-          if (sphere) return sphere.center
-        }
-        return terrainBoundingSphereRef.current?.center ?? null
-      },
+      getTarget: () => currentModelSphere()?.center ?? null,
       onMoveEnd: () => {
         if (viewer.isDestroyed()) return
         viewer.camera.moveEnd.raiseEvent()
@@ -2981,8 +2978,6 @@ export default function Preview3D({
           }, RUNTIME_LOAD_LIMITS.settleMs)
         }
 
-        let terrainBoundingSphere: BoundingSphere | null = null
-
         if (includeTerrain) {
           onPipelineStateChange?.({
             phase: 'composing',
@@ -3235,8 +3230,7 @@ export default function Preview3D({
           solidTerrainPrimitiveRef.current = solidTerrain.primitives
           applyTerrainHeightScale()
           appliedTerrainParamsRef.current = { ...params }
-          terrainBoundingSphere = solidTerrain.boundingSphere
-          terrainBoundingSphereRef.current = terrainBoundingSphere
+          terrainBoundingSphereRef.current = solidTerrain.boundingSphere
           clearGlobeClippingPlanes(viewer!.scene.globe)
           viewer!.scene.globe.show = false
           viewer!.scene.requestRender()
@@ -3276,9 +3270,10 @@ export default function Preview3D({
           cameraFramedForRef.current !== null && sameBounds(cameraFramedForRef.current, bounds)
 
         if (!alreadyFramed) {
-          if (terrainBoundingSphere) {
+          const initialSphere = currentModelSphere()
+          if (initialSphere) {
             viewer!.camera.viewBoundingSphere(
-              terrainBoundingSphere,
+              initialSphere,
               new HeadingPitchRange(
                 CesiumMath.toRadians(35),
                 CesiumMath.toRadians(-45),
@@ -3637,6 +3632,46 @@ export default function Preview3D({
       if (d > radius) radius = d
     }
     return new BoundingSphere(center, radius)
+  }
+
+  // 表示中の建物（除外を除く）の最大高さ。地形球の中心をこの半分だけ持ち上げると、
+  // 地形と建物を合わせたモデル全体の中心になる。
+  const currentMaxBuildingHeight = (): number => {
+    let max = 0
+    const excluded = excludedIdsRef.current
+    for (const [id, item] of registryRef.current) {
+      if (excluded.has(id)) continue
+      const h = item.height ? Number(item.height) : 0
+      if (Number.isFinite(h) && h > max) max = h
+    }
+    return max
+  }
+
+  // カメラの注視点・フレーミングに使うモデル全体の外接球。
+  // 最終形状表示中は完成メッシュ、それ以外は建物高さを含めたベースモデル。
+  const currentModelSphere = (): BoundingSphere | null => {
+    if (finalShapeActiveRef.current) {
+      const finalSphere = finalShapeCombinedSphere()
+      if (finalSphere) return finalSphere
+    }
+    const terrain = terrainBoundingSphereRef.current
+    if (!terrain) return null
+    const buildingHeight = currentMaxBuildingHeight()
+    if (!(buildingHeight > 0)) return terrain
+    const up = Cartesian3.normalize(terrain.center, new Cartesian3())
+    const center = Cartesian3.add(
+      terrain.center,
+      Cartesian3.multiplyByScalar(up, buildingHeight / 2, new Cartesian3()),
+      new Cartesian3(),
+    )
+    return new BoundingSphere(center, terrain.radius + buildingHeight / 2)
+  }
+
+  // 指定した経度緯度の真上で、モデル中心の高さにある注視点。
+  const modelCenterAt = (lon: number, lat: number): Cartesian3 => {
+    const sphere = currentModelSphere()
+    const height = sphere ? Cartographic.fromCartesian(sphere.center).height : 0
+    return Cartesian3.fromDegrees(lon, lat, height)
   }
 
   // ---- 刻印モードのカメラ制御（面ビュー・自前ズーム・アニメーション）----
@@ -4217,9 +4252,7 @@ export default function Preview3D({
     return split
   }
   // 表示用メッシュ。キャッシュには元の indices を残し、previewIndices だけ差し替える。
-  const previewMeshOf = (
-    part: CachedMeshPart,
-  ): import('@machimoki/core').RawMesh => ({
+  const previewMeshOf = (part: CachedMeshPart): import('@machimoki/core').RawMesh => ({
     positions: part.positions,
     indices: part.previewIndices ?? part.indices,
     shellDirs: part.shellDirs,
@@ -4230,9 +4263,7 @@ export default function Preview3D({
     frame: import('@machimoki/core').RawMesh
     buildings: import('@machimoki/core').RawMesh
   } | null =>
-    split
-      ? { frame: previewMeshOf(split.frame), buildings: previewMeshOf(split.buildings) }
-      : null
+    split ? { frame: previewMeshOf(split.frame), buildings: previewMeshOf(split.buildings) } : null
   const withPreviewIndices = (
     part: CachedMeshPart,
     preview: import('@machimoki/core').RawMesh | null | undefined,
